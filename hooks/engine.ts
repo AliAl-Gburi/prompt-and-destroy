@@ -8,7 +8,49 @@
 // headless tests share it. World units are meters, y points up, the ground's
 // top is y = 0 and the launcher stands at x = 6.
 
-export type Ability = 'none' | 'explode' | 'split' | 'rocket' | 'grow' | 'dive' | 'boomerang' | 'vortex' | 'shoot'
+/** A move a click mid-air makes: the shape of `Ability` in ../types. */
+export type Ability =
+  | 'none'
+  // On itself.
+  | 'rocket'
+  | 'dive'
+  | 'boomerang'
+  | 'leap'
+  | 'seek'
+  | 'teleport'
+  | 'glide'
+  | 'bounce'
+  | 'ram'
+  | 'heavy'
+  | 'phase'
+  | 'drill'
+  | 'roll'
+  | 'spin'
+  | 'grow'
+  | 'shrink'
+  | 'aura'
+  // Into many.
+  | 'split'
+  | 'swarm'
+  | 'clone'
+  | 'rain'
+  | 'shatter'
+  // Around it.
+  | 'explode'
+  | 'vortex'
+  | 'implode'
+  | 'gust'
+  | 'shockwave'
+  | 'nova'
+  | 'quake'
+  | 'lift'
+  | 'tornado'
+  | 'wave'
+  | 'magnet'
+  | 'lightning'
+  | 'chain'
+  // From it.
+  | 'shoot'
 
 export type Trait = 'floaty' | 'fragile' | 'sticky' | 'magnetic' | 'piercing'
 
@@ -45,6 +87,13 @@ export type Matter = {
 /** Matter that does nothing: middling hard, blunt, no heat, nothing to burn, melt, carry, eat or pull. */
 export const INERT: Matter = { heat: 0, burns: 0, explodes: 0, melts: 0, wet: 0, electric: 0, conducts: 0, acid: 0, dissolves: 0, hard: 0.5, sharp: 0, iron: 0 }
 
+/**
+ * The world's dice: where sparks fly, how a blast spins what it throws, where
+ * a swarm scatters. Fair; a test may load them so a throw plays out the same
+ * every time.
+ */
+export const dice = { roll: Math.random }
+
 export function matterOf(m: Partial<Matter>): Matter {
   return { ...INERT, ...m }
 }
@@ -73,8 +122,24 @@ export type Round = {
   trail: string
 }
 
-/** The shape of `Power` in ../types: the power's name, and for a `shoot`, from where it fires what. */
-export type Power = { name: string; from: [number, number]; facing: Facing; aim: Aim; round: Round }
+/**
+ * The shape of `Power` in ../types: the power's name, how hard, how far and
+ * how many, what it gives off, the move it makes next when it strikes
+ * something, and for a `shoot`, from where it fires what. Items forged
+ * before there were settings lack them: the move's own then.
+ */
+export type Power = {
+  name: string
+  from: [number, number]
+  facing: Facing
+  aim: Aim
+  round: Round
+  then?: Ability
+  strength?: number
+  reach?: number
+  count?: number
+  gives?: Matter | null
+}
 
 /** What the Forge made of a prompt: the shape of `Item` in ../types. */
 export type ShotSpec = {
@@ -194,6 +259,17 @@ export type Body = ShapeInfo & {
   char: number
   /** Heat it has taken in and carries, 0 to 1: what conducts warms from what is hot, and cools in time. */
   warm: number
+  /** Seconds left of what a move set going on it: chasing the nearest bug, passing through what stands, boring through it, grinding it, gliding, giving off its aura. */
+  seek: number
+  ghost: number
+  drill: number
+  grind: number
+  glide: number
+  aura: number
+  /** The move it makes when it next strikes something ('none': nothing). */
+  armed: Ability
+  /** The bug it is chasing (-1: none). */
+  quarry: number
 }
 
 type Contact = {
@@ -289,13 +365,39 @@ export function stepParticle(p: Particle, t: number): void {
  */
 export type Pellet = { round: Round; x: number; y: number; vx: number; vy: number; age: number; color: number; done: boolean; bounces: number }
 
-/** Something drawn and felt for a moment: a shockwave ring or a vortex. */
 /**
- * Something drawn and felt for a moment: a shockwave ring, a vortex, a blast
- * (a flash and a fireball of radius `r`), or points scored rising from where
- * they were won (`text`).
+ * Something drawn and felt for a moment: a shockwave ring, a vortex (`spin`
+ * 0 pulls straight in), a blast (a flash and a fireball of radius `r`),
+ * points scored rising from where they were won (`text`), a bolt of
+ * lightning to `x2`, `y2`, the ground quaking, a column lifting all in it,
+ * and a twister or a wave travelling along the ground at `vx`. `power` is
+ * how hard it acts, 0 to 1. One a move made may end in another: a `burst`
+ * of that strength, and the move `then` from `src`, where it ends.
  */
-export type Effect = { kind: 'ring' | 'vortex' | 'blast' | 'score'; x: number; y: number; t: number; life: number; r: number; color: number; text?: string }
+export type Effect = {
+  kind: 'ring' | 'vortex' | 'blast' | 'score' | 'bolt' | 'quake' | 'lift' | 'tornado' | 'wave'
+  x: number
+  y: number
+  t: number
+  life: number
+  r: number
+  color: number
+  text?: string
+  power?: number
+  spin?: number
+  vx?: number
+  x2?: number
+  y2?: number
+  /** What it gives off on what it reaches (a wave's water). */
+  gives?: Matter
+  burst?: number
+  then?: Ability
+  /** What made it, as it was then: read, never changed. */
+  src?: Body
+}
+
+/** The effects that go on acting for a while, and hold the turn while they do. */
+const LASTING: ReadonlySet<Effect['kind']> = new Set(['vortex', 'quake', 'lift', 'tornado', 'wave'])
 
 export type Phase = 'settling' | 'waiting' | 'aiming' | 'flying' | 'won' | 'lost'
 
@@ -390,15 +492,46 @@ const MAX_VERTS = 8
 /** What each ability is called on screen, mid-air. */
 export const VERB: Record<Ability, string> = {
   none: '',
-  explode: 'EXPLODE',
-  split: 'SPLIT',
   rocket: 'AFTERBURNER',
-  grow: 'SUPERSIZE',
   dive: 'DIVE',
   boomerang: 'BOOMERANG',
+  leap: 'LEAP',
+  seek: 'SEEK',
+  teleport: 'TELEPORT',
+  glide: 'GLIDE',
+  bounce: 'BOUNCE',
+  ram: 'RAM',
+  heavy: 'HEAVYWEIGHT',
+  phase: 'PHASE',
+  drill: 'DRILL',
+  roll: 'ROLL',
+  spin: 'SPIN',
+  grow: 'SUPERSIZE',
+  shrink: 'SHRINK',
+  aura: 'AURA',
+  split: 'SPLIT',
+  swarm: 'SWARM',
+  clone: 'CLONE',
+  rain: 'RAIN DOWN',
+  shatter: 'SHATTER',
+  explode: 'EXPLODE',
   vortex: 'VORTEX',
+  implode: 'IMPLODE',
+  gust: 'GUST',
+  shockwave: 'SHOCKWAVE',
+  nova: 'NOVA',
+  quake: 'QUAKE',
+  lift: 'LIFT',
+  tornado: 'TORNADO',
+  wave: 'WAVE',
+  magnet: 'MAGNETIZE',
+  lightning: 'LIGHTNING',
+  chain: 'CHAIN',
   shoot: 'FIRE',
 }
+
+/** Every move there is, in the order the Forge is told of them. */
+export const MOVE_NAMES = Object.keys(VERB).filter(k => k !== 'none') as Exclude<Ability, 'none'>[]
 
 /** What the shot's power is called: the Forge's name for it, or the ability's. */
 export function powerName(spec: ShotSpec | null): string {
@@ -752,6 +885,14 @@ function addBody(
     decay: 0,
     char: 0,
     warm: 0,
+    seek: 0,
+    ghost: 0,
+    drill: 0,
+    grind: 0,
+    glide: 0,
+    aura: 0,
+    armed: 'none',
+    quarry: -1,
   }
   g.bodies.push(body)
 
@@ -1756,9 +1897,16 @@ function pierced(A: Body, B: Body): { shot: Body; victim: Body } | null {
   if (!pair) return null
   const v = pair.victim
   if (v.kind !== 'bug' && v.kind !== 'block') return null
+  // Boring, it goes through anything.
+  if (pair.shot.drill > 0) return Math.hypot(pair.shot.vx, pair.shot.vy) > 2 ? pair : null
   if (edgeOf(pair.shot) < v.matter.hard + 0.25) return null
 
   return Math.hypot(pair.shot.vx, pair.shot.vy) > 4 ? pair : null
+}
+
+/** A pair one of which is passing through the other: a shot gone ghostly, and anything but the ground. */
+function passes(A: Body, B: Body): boolean {
+  return (A.ghost > 0 && B.kind !== 'ground') || (B.ghost > 0 && A.kind !== 'ground')
 }
 
 /**
@@ -1810,28 +1958,139 @@ function magnetism(g: Game): void {
   }
 }
 
-/** Vortices drag everything near into a spin and grind what reaches the eye. */
+/**
+ * What lasts acts each step: a vortex drags all near into its eye, a quake
+ * shakes what stands on the ground, a column lifts all in it, a twister and
+ * a wave sweep along the ground. One that ends in something more makes it
+ * where it ends.
+ */
 function stepEffects(g: Game): void {
+  let ended: Effect[] | null = null
   for (const fx of g.effects) {
     fx.t += DT
-    if (fx.kind !== 'vortex') continue
-    const fade = Math.max(0, 1 - fx.t / fx.life)
-    for (const b of g.bodies) {
-      if (b.invMass === 0 || b.dead) continue
-      const dx = fx.x - b.x
-      const dy = fx.y - b.y
-      const d = Math.hypot(dx, dy)
-      if (d > fx.r || d < 1e-3) continue
-      const f = (1 - d / fx.r) * fade
-      const ux = dx / d
-      const uy = dy / d
-      b.vx += (ux * 28 - uy * 14) * f * DT
-      b.vy += (uy * 28 + ux * 14) * f * DT - GRAVITY * 0.7 * f * DT
-      b.av += 6 * f * DT
-      if (d < 1.4 && b.kind !== 'shot') b.wear += 0.06 * fade
+    if (fx.vx) fx.x += fx.vx * DT
+    if (fx.t >= fx.life) {
+      if (fx.burst !== undefined || (fx.then && fx.then !== 'none')) (ended ??= []).push(fx)
+      continue
     }
+    if (fx.kind === 'vortex') whirl(g, fx)
+    else if (fx.kind === 'quake') quaking(g, fx)
+    else if (fx.kind === 'lift') lifting(g, fx)
+    else if (fx.kind === 'tornado') twisting(g, fx)
+    else if (fx.kind === 'wave') surging(g, fx)
   }
   if (g.effects.some(fx => fx.t >= fx.life)) g.effects = g.effects.filter(fx => fx.t < fx.life)
+  for (const fx of ended ?? []) finish(g, fx)
+}
+
+/** How hard an effect acts, 1 at middling strength. */
+function force(fx: Effect): number {
+  return 0.5 + (fx.power ?? 0.5)
+}
+
+/**
+ * A vortex drags everything near into its eye, half lifting it, whirling it
+ * round and grinding what reaches the eye; one that does not spin pulls
+ * straight in, harder, and does not let go until it ends.
+ */
+function whirl(g: Game, fx: Effect): void {
+  const spin = fx.spin ?? 1
+  const fade = spin > 0 ? Math.max(0, 1 - fx.t / fx.life) : 1
+  const k = force(fx)
+  const pull = 28 * k * (spin > 0 ? 1 : 1.8)
+  for (const b of g.bodies) {
+    if (b.invMass === 0 || b.dead) continue
+    const dx = fx.x - b.x
+    const dy = fx.y - b.y
+    const d = Math.hypot(dx, dy)
+    if (d > fx.r || d < 1e-3) continue
+    const f = (1 - d / fx.r) * fade
+    const ux = dx / d
+    const uy = dy / d
+    b.vx += (ux * pull - uy * 14 * k * spin) * f * DT
+    b.vy += (uy * pull + ux * 14 * k * spin) * f * DT - GRAVITY * 0.7 * f * DT
+    b.av += 6 * spin * f * DT
+    if (d < 1.4 && b.kind !== 'shot') b.wear += 0.06 * k * fade
+  }
+}
+
+/** The ground quaking: swaying under what stands on it, the nearer the harder, and kicking it up five times a second. */
+function quaking(g: Game, fx: Effect): void {
+  const p = fx.power ?? 0.5
+  const fade = 1 - fx.t / fx.life
+  const sway = Math.sin(fx.t * Math.PI * 9) * (18 + 26 * p) * fade
+  const kick = Math.floor(fx.t / 0.2) !== Math.floor((fx.t - DT) / 0.2)
+  for (const b of g.bodies) {
+    if (b.invMass === 0 || b.dead) continue
+    const dx = Math.abs(b.x - fx.x)
+    if (dx > fx.r) continue
+    const f = 1 - dx / fx.r
+    // What stands on the ground sways with it; what stands on that is thrown off by it.
+    if (b.y - b.r < 0.35) {
+      b.vx += sway * f * DT
+      if (kick) b.vy += (1.5 + 3 * p) * f * fade
+    }
+    if (b.kind === 'block') b.wear += 0.02 * (0.5 + p) * f * fade
+  }
+  if (kick) puff(g, fx.x + (dice.roll() - 0.5) * fx.r * 1.6, 0.2, 2, 0x8a7a66, 1.2, 0.5, 1.2)
+}
+
+/** A column lifting everything in it into the air, drifting apart and turning as it rises: it falls when the column goes. */
+function lifting(g: Game, fx: Effect): void {
+  const up = -GRAVITY * (1.3 + 0.6 * (fx.power ?? 0.5)) * Math.min(1, (fx.life - fx.t) / 0.25)
+  for (const b of g.bodies) {
+    if (b.invMass === 0 || b.dead) continue
+    const reach = fx.r + b.hw * 0.5
+    const dx = b.x - fx.x
+    if (Math.abs(dx) > reach) continue
+    const f = Math.min(1, 1.25 * (1 - Math.abs(dx) / reach))
+    b.vy += up * f * DT
+    b.vx += Math.sign(dx) * 0.8 * f * DT
+    b.av += (b.id % 2 ? 1.5 : -1.5) * f * DT
+  }
+}
+
+/** A twister sweeping along the ground: what it reaches is drawn in, carried along, whirled and lifted, and flung out at its top. */
+function twisting(g: Game, fx: Effect): void {
+  const p = fx.power ?? 0.5
+  const top = 3.5 + 4 * p
+  for (const b of g.bodies) {
+    if (b.invMass === 0 || b.dead || b.y > top + 2) continue
+    const dx = b.x - fx.x
+    const reach = fx.r + b.hw * 0.5
+    if (Math.abs(dx) > reach) continue
+    const f = 1 - Math.abs(dx) / reach
+    b.vx += (-Math.sign(dx) * 6 * f + ((fx.vx ?? 0) - b.vx) * 1.2 * f) * DT
+    b.vy += -GRAVITY * (1.1 + 0.5 * p) * f * DT
+    b.av += 10 * f * DT
+    if (b.y > top) b.vx += Math.sign(dx || fx.vx || 1) * 30 * DT
+    if (b.kind === 'block') b.wear += 0.01 * f
+  }
+  if (dice.roll() < 0.35) puff(g, fx.x + (dice.roll() - 0.5) * fx.r, 0.3 + dice.roll() * top, 1, 0xb8b0a2, 0.4, 0.5, 2)
+}
+
+/** A wave rolling along the ground: what it meets is carried off at its speed, the lighter the sooner, and soaked. */
+function surging(g: Game, fx: Effect): void {
+  const p = fx.power ?? 0.5
+  const vx = fx.vx ?? 0
+  const dir = vx < 0 ? -1 : 1
+  for (const b of g.bodies) {
+    if (b.invMass === 0 || b.dead) continue
+    const ahead = (b.x - fx.x) * dir
+    if (ahead < -0.8 || ahead > 0.4 + b.hw || b.y - b.r * 0.5 > fx.r) continue
+    const density = b.mass / Math.max(0.01, b.area)
+    const grip = Math.min(1, ((3 + 3 * p) * DT) / Math.max(0.5, density))
+    b.vx += (vx * 1.15 - b.vx) * grip
+    b.vy += 2 * (1 + p) * DT
+    wash(g, fx.gives ?? WATER, b, DT)
+  }
+  if (dice.roll() < 0.5) particle(g, 'spark', fx.x + dir * 0.2, dice.roll() * fx.r, vx * 0.6, 2 + dice.roll() * 3, 0.4, 0xe4f6ff, 0.1)
+}
+
+/** A lasting effect at its end: the burst it ends in, and the move it was to make next, from where it ended. */
+function finish(g: Game, fx: Effect): void {
+  if (fx.burst !== undefined) shockwaveAt(g, fx.x, fx.y, fx.r * 0.9, fx.burst)
+  if (fx.then && fx.then !== 'none' && fx.src) act(g, { ...fx.src, x: fx.x, y: Math.max(fx.y, fx.src.r), vx: 0, vy: 0, dead: true }, fx.then)
 }
 
 function physicsStep(g: Game): void {
@@ -1846,6 +2105,10 @@ function physicsStep(g: Game): void {
       if (A.dead || B.dead) continue
       const [b1, b2] = A.id < B.id ? [A, B] : [B, A]
       const key = b1.id * 1_000_000 + b2.id
+      if (passes(A, B)) {
+        g.arbiters.delete(key)
+        continue
+      }
       const dx = A.x - B.x
       const dy = A.y - B.y
       const reach = A.r + B.r
@@ -1857,9 +2120,10 @@ function physicsStep(g: Game): void {
       const through = g.time > GRACE ? pierced(b1, b2) : null
       if (through) {
         destroy(g, through.victim)
-        // The stronger what it cut through, the more it slowed it.
+        // The stronger what it cut through, the more it slowed it; boring, it hardly slows, and throws sparks.
         const held = Number.isFinite(through.victim.strength) ? through.victim.strength : 10
-        const k = Math.max(0.6, Math.min(0.97, 1 - 0.04 * held))
+        const k = through.shot.drill > 0 ? 0.97 : Math.max(0.6, Math.min(0.97, 1 - 0.04 * held))
+        if (through.shot.drill > 0) burst(g, through.victim.x, through.victim.y, 5, SPARKS, 4)
         through.shot.vx *= k
         through.shot.vy *= k
         g.arbiters.delete(key)
@@ -1896,6 +2160,7 @@ function physicsStep(g: Game): void {
 
   for (const b of bodies) {
     if (b.invMass === 0) continue
+    if (b.kind === 'shot') keepMoving(g, b)
     if (b.noGravity > 0) b.noGravity -= DT
     else b.vy += GRAVITY * b.gscale * DT
     if (b.drag > 0) {
@@ -1922,6 +2187,7 @@ function physicsStep(g: Game): void {
         puff(g, c.x, Math.max(0.1, c.y), Math.min(4, 1 + Math.round(impact / 4)), 0x8a7a66, 0.8, 0.4, 1.4)
       }
     }
+    if (isLive) grinding(g, arb)
   }
   for (const arb of g.arbiters.values()) warmStart(arb)
   for (const j of g.joints) jointPreStep(j, invDt)
@@ -1962,27 +2228,27 @@ function particle(g: Game, kind: ParticleKind, x: number, y: number, vx: number,
 /** Sparks flying every way from a point, a little upward. */
 function burst(g: Game, x: number, y: number, n: number, colors: number[], speed: number): void {
   for (let i = 0; i < n; i++) {
-    const ang = Math.random() * Math.PI * 2
-    const sp = speed * (0.3 + Math.random() * 0.7)
-    particle(g, 'spark', x, y, Math.cos(ang) * sp, Math.sin(ang) * sp + speed * 0.3, 0.35 + Math.random() * 0.5, colors[i % colors.length]!, 0.06 + Math.random() * 0.06)
+    const ang = dice.roll() * Math.PI * 2
+    const sp = speed * (0.3 + dice.roll() * 0.7)
+    particle(g, 'spark', x, y, Math.cos(ang) * sp, Math.sin(ang) * sp + speed * 0.3, 0.35 + dice.roll() * 0.5, colors[i % colors.length]!, 0.06 + dice.roll() * 0.06)
   }
 }
 
 /** Puffs of smoke, dust or steam over a patch `spread` meters wide, each about `size` across. */
 function puff(g: Game, x: number, y: number, n: number, color: number, spread: number, size: number, speed = 1): void {
   for (let i = 0; i < n; i++) {
-    const ang = Math.random() * Math.PI * 2
-    const r = Math.random() * spread * 0.5
+    const ang = dice.roll() * Math.PI * 2
+    const r = dice.roll() * spread * 0.5
     particle(
       g,
       'smoke',
       x + Math.cos(ang) * r,
       y + Math.sin(ang) * r * 0.6,
-      Math.cos(ang) * speed * (0.5 + Math.random()),
+      Math.cos(ang) * speed * (0.5 + dice.roll()),
       Math.sin(ang) * speed * 0.5 + 0.4,
-      0.7 + Math.random() * 0.6,
+      0.7 + dice.roll() * 0.6,
       color,
-      size * (0.7 + Math.random() * 0.6),
+      size * (0.7 + dice.roll() * 0.6),
     )
   }
 }
@@ -1992,23 +2258,23 @@ function debris(g: Game, b: Body, n: number, colors: number[]): void {
   const c = Math.cos(b.a)
   const s = Math.sin(b.a)
   for (let i = 0; i < n; i++) {
-    const lx = (Math.random() * 2 - 1) * b.hw * 0.8
-    const ly = (Math.random() * 2 - 1) * b.hh * 0.8
+    const lx = (dice.roll() * 2 - 1) * b.hw * 0.8
+    const ly = (dice.roll() * 2 - 1) * b.hh * 0.8
     const x = b.x + c * lx - s * ly
     const y = b.y + s * lx + c * ly
     const out = Math.hypot(x - b.x, y - b.y) || 1
-    const sp = 1.5 + Math.random() * 3
+    const sp = 1.5 + dice.roll() * 3
     particle(
       g,
       'chunk',
       x,
       y,
       b.vx * 0.4 + ((x - b.x) / out) * sp,
-      b.vy * 0.4 + ((y - b.y) / out) * sp + 2 + Math.random() * 2,
-      0.9 + Math.random() * 0.6,
+      b.vy * 0.4 + ((y - b.y) / out) * sp + 2 + dice.roll() * 2,
+      0.9 + dice.roll() * 0.6,
       colors[i % colors.length]!,
-      Math.min(0.32, 0.1 + Math.random() * 0.12 + Math.min(b.hw, b.hh) * 0.15),
-      (Math.random() - 0.5) * 18,
+      Math.min(0.32, 0.1 + dice.roll() * 0.12 + Math.min(b.hw, b.hh) * 0.15),
+      (dice.roll() - 0.5) * 18,
     )
   }
 }
@@ -2016,9 +2282,9 @@ function debris(g: Game, b: Body, n: number, colors: number[]): void {
 /** A few chips knocked off a body at a point, flying back the way the blow came. */
 function chips(g: Game, x: number, y: number, n: number, colors: readonly number[]): void {
   for (let i = 0; i < n; i++) {
-    const ang = Math.PI * (0.15 + Math.random() * 0.7)
-    const sp = 1.5 + Math.random() * 2.5
-    particle(g, 'chunk', x, y, Math.cos(ang) * sp * (Math.random() < 0.5 ? -1 : 1), Math.sin(ang) * sp, 0.7 + Math.random() * 0.4, colors[i % colors.length]!, 0.07 + Math.random() * 0.07, (Math.random() - 0.5) * 20)
+    const ang = Math.PI * (0.15 + dice.roll() * 0.7)
+    const sp = 1.5 + dice.roll() * 2.5
+    particle(g, 'chunk', x, y, Math.cos(ang) * sp * (dice.roll() < 0.5 ? -1 : 1), Math.sin(ang) * sp, 0.7 + dice.roll() * 0.4, colors[i % colors.length]!, 0.07 + dice.roll() * 0.07, (dice.roll() - 0.5) * 20)
   }
 }
 
@@ -2124,7 +2390,7 @@ function shatter(g: Game, src: Body): void {
     const out = Math.hypot(wx, wy) || 1
     shard.vx = src.vx - src.av * wy + (wx / out) * 2.5
     shard.vy = src.vy + src.av * wx + (wy / out) * 2.5
-    shard.av = src.av + (Math.random() - 0.5) * 8
+    shard.av = src.av + (dice.roll() - 0.5) * 8
   }
   burst(g, src.x, src.y, 16, [src.color, 0xffffff, shade(src.color, 1.3)], 4)
   ring(g, src.x, src.y, 1.2, 0xffffff, 0.3)
@@ -2294,94 +2560,252 @@ export function fire(g: Game): boolean {
   return true
 }
 
-function explode(g: Game, src: Body): void {
-  const R = 2.6 + Math.max(src.hw, src.hh)
-  src.dead = true
-  g.active.delete(src.id)
-  // Burst open: what it held flies as far as half the blast.
-  spill(g, src, R * 0.5)
+// ---------------------------------------------------------------------------
+// Powers: what a click mid-air does. Each move is one general law, acting on
+// the shot or around it. The Forge picks the move that fits the object, how
+// hard and how far it acts, how many it makes, what it gives off, and a
+// second move for what the first left flying to make when that next strikes
+// something. Nothing here asks what a thing is called.
+
+/** A move's settings for one shot: the Forge's, or the move's own. */
+type Settings = {
+  /** How hard it acts, 0 to 1: 0.5 where the Forge said nothing. */
+  strength: number
+  /** Meters it reaches around the shot. */
+  reach: number
+  /** How many it makes: copies, bolts, hops. */
+  count: number
+  /** What it gives off: the power's own, or what the shot is. */
+  gives: Matter
+}
+
+/**
+ * A move: how far it reaches and how many it makes unless the Forge says
+ * (that many, and the fewest and most), whether it goes off by itself when
+ * the shot first strikes something, and what it does from `src`. Made after
+ * a move that used the shot up, it acts from where the shot was.
+ */
+type MoveRule = {
+  reach: number
+  count: readonly [number, number, number]
+  onHit?: boolean
+  act: (g: Game, src: Body, p: Settings) => void
+}
+
+const NO_COUNT = [0, 0, 0] as const
+
+const MOVES: Record<Ability, MoveRule> = {
+  none: { reach: 0, count: NO_COUNT, act: () => {} },
+  rocket: { reach: 0, count: NO_COUNT, act: rocket },
+  dive: { reach: 0, count: NO_COUNT, act: dive },
+  boomerang: { reach: 0, count: NO_COUNT, act: boomerang },
+  leap: { reach: 0, count: NO_COUNT, act: leap },
+  seek: { reach: 0, count: NO_COUNT, act: seek },
+  teleport: { reach: 0, count: NO_COUNT, act: teleport },
+  glide: { reach: 0, count: NO_COUNT, act: glide },
+  bounce: { reach: 0, count: NO_COUNT, act: springy },
+  ram: { reach: 0, count: NO_COUNT, act: ram },
+  heavy: { reach: 0, count: NO_COUNT, act: heavy },
+  phase: { reach: 0, count: NO_COUNT, act: phase },
+  drill: { reach: 0, count: NO_COUNT, act: drill },
+  roll: { reach: 0, count: NO_COUNT, act: roll },
+  spin: { reach: 0, count: NO_COUNT, act: spin },
+  grow: { reach: 0, count: NO_COUNT, act: grow },
+  shrink: { reach: 0, count: NO_COUNT, act: shrink },
+  aura: { reach: 1.6, count: NO_COUNT, act: aura },
+  split: { reach: 0, count: [3, 2, 5], act: split },
+  swarm: { reach: 0, count: [8, 4, 12], act: swarm },
+  clone: { reach: 0, count: [1, 1, 3], act: clone },
+  rain: { reach: 0, count: [5, 3, 9], act: rain },
+  shatter: { reach: 0, count: NO_COUNT, onHit: true, act: shrapnel },
+  explode: { reach: 0, count: NO_COUNT, onHit: true, act: explode },
+  vortex: { reach: 4.5, count: NO_COUNT, act: vortex },
+  implode: { reach: 4, count: NO_COUNT, act: implode },
+  gust: { reach: 5, count: NO_COUNT, act: gust },
+  shockwave: { reach: 3.5, count: NO_COUNT, act: shockwave },
+  nova: { reach: 3.5, count: NO_COUNT, onHit: true, act: nova },
+  quake: { reach: 6, count: NO_COUNT, act: quake },
+  lift: { reach: 3.5, count: NO_COUNT, act: lift },
+  tornado: { reach: 1.3, count: NO_COUNT, act: tornado },
+  wave: { reach: 2, count: NO_COUNT, act: wave },
+  magnet: { reach: 7, count: NO_COUNT, act: magnet },
+  lightning: { reach: 20, count: [1, 1, 3], act: lightning },
+  chain: { reach: 5, count: [5, 2, 8], act: chain },
+  shoot: { reach: 0, count: NO_COUNT, act: shoot },
+}
+
+/** Whether a move goes off by itself when the shot first strikes something. */
+function goesOffOnHit(move: Ability): boolean {
+  return MOVES[move]?.onHit === true
+}
+
+/** A move's settings for `src`: the Forge's, each kept in range, or the move's own. */
+function settingsOf(src: Body, move: Ability): Settings {
+  const p = src.spec?.power
+  const rule = MOVES[move]
+  const [count, fewest, most] = rule.count
+  const s = p?.strength ?? 0.5
+  const r = p?.reach ?? 0
+  const n = p?.count ?? 0
+
+  return {
+    strength: Number.isFinite(s) ? Math.min(1, Math.max(0, s)) : 0.5,
+    reach: r > 0 ? Math.min(8, Math.max(1, r)) : rule.reach,
+    count: n > 0 ? Math.round(Math.min(most, Math.max(fewest, n))) : count,
+    gives: p?.gives ? { ...INERT, ...p.gives } : src.matter,
+  }
+}
+
+/** `move` from `src`, with its settings. */
+function act(g: Game, src: Body, move: Ability): void {
+  const rule = MOVES[move]
+  if (rule) rule.act(g, src, settingsOf(src, move))
+}
+
+/**
+ * `move` from `src`, and, for the shot's first, the move after it armed on
+ * what it left flying, each to make it when it next strikes something: the
+ * shot itself, or every piece or copy it became. Where it left nothing
+ * flying, that comes where a lasting effect it made ends, or at once, where
+ * the shot was.
+ */
+function power(g: Game, src: Body, move: Ability, first: boolean): void {
+  const then = first ? (src.spec?.power?.then ?? 'none') : 'none'
+  const before = new Set(g.bodies)
+  const made = g.effects.length
+  act(g, src, move)
+  if (then === 'none' || !MOVES[then]) return
+  const left = g.bodies.filter(b => b.kind === 'shot' && !b.dead && (b === src || !before.has(b)))
+  if (left.length > 0) {
+    for (const b of left) b.armed = then
+
+    return
+  }
+  const lasting = g.effects.slice(made).find(fx => LASTING.has(fx.kind))
+  if (lasting) {
+    lasting.then = then
+    lasting.src = { ...src }
+  } else act(g, src, then)
+}
+
+/** The shot's ability, at the player's click or space. */
+export function trigger(g: Game): boolean {
+  if (g.phase !== 'flying' || g.abilityUsed) return false
+  const src = shotBodies(g)[0]
+  if (!src) return false
+  g.abilityUsed = true
+  power(g, src, g.activeAbility, true)
+  // A flash round what the power left flying, where the flight on screen hands over.
+  for (const b of shotBodies(g)) b.powerAt = g.frame
+  cull(g)
+
+  return true
+}
+
+/** Where it is flying, as a unit vector and its speed: rightward when it is still. */
+function headingOf(b: Body): { ux: number; uy: number; sp: number } {
+  const sp = Math.hypot(b.vx, b.vy)
+
+  return sp > 1e-3 ? { ux: b.vx / sp, uy: b.vy / sp, sp } : { ux: 1, uy: 0, sp: 0 }
+}
+
+/** Which way it goes across: 1 right, -1 left. */
+function side(b: Body): number {
+  return b.vx < 0 ? -1 : 1
+}
+
+type Near = { b: Body; d: number; ux: number; uy: number; f: number }
+
+/** What can move within `R` of a point, `skip` aside: how far, which way from the point, and how near (1 at it, 0 at the edge). */
+function around(g: Game, x: number, y: number, R: number, skip?: Body): Near[] {
+  const out: Near[] = []
   for (const b of g.bodies) {
-    if (b === src || b.invMass === 0 || b.dead) continue
-    const dx = b.x - src.x
-    const dy = b.y - src.y
+    if (b === skip || b.invMass === 0 || b.dead) continue
+    const dx = b.x - x
+    const dy = b.y - y
     const d = Math.hypot(dx, dy)
-    if (d > R) continue
-    const f = 1 - d / R
-    const ux = d > 1e-3 ? dx / d : 0
-    const uy = d > 1e-3 ? dy / d : 1
-    const dv = Math.min(22, 10 * f * b.invMass)
-    b.vx += ux * dv
-    b.vy += uy * dv + 2 * f
-    b.av += (Math.random() - 0.5) * 6 * f
-    b.hit += 5 * f
-    scorch(g, b, f)
+    const reach = R + Math.min(b.r, 1) * 0.5
+    if (d > reach) continue
+    out.push({ b, d, ux: d > 1e-3 ? dx / d : 0, uy: d > 1e-3 ? dy / d : 1, f: 1 - d / reach })
   }
-  fireball(g, src.x, src.y, R * 0.75)
-  shout(g, src, 'KABOOM!', 30)
+
+  return out
 }
 
-function split(g: Game, src: Body): void {
-  const spec = src.spec
-  if (!spec) return
+/** A shove of `impulse` over its weight, at most `cap` meters a second. */
+function shove(b: Body, ux: number, uy: number, impulse: number, cap: number): void {
+  const dv = Math.min(cap, impulse * b.invMass)
+  b.vx += ux * dv
+  b.vy += uy * dv
+}
+
+/** It weighs `k` times what it did, its shape the same. */
+function weigh(b: Body, k: number): void {
+  b.mass *= k
+  b.invMass /= k
+  b.invI /= k
+}
+
+/** Out of play: what it became goes on without it. */
+function useUp(g: Game, src: Body): void {
   src.dead = true
   g.active.delete(src.id)
-  const scale = Math.max(src.scale * 0.62, 0.25 / Math.min(spec.width, spec.height))
-  const sp = Math.hypot(src.vx, src.vy)
-  const base = Math.atan2(src.vy, src.vx)
-  for (const turn of [-0.22, 0, 0.22]) {
-    const ang = base + turn
-    const off = turn * 4
-    const b = spawnShot(g, spec, src.x - Math.sin(ang) * off, src.y + Math.cos(ang) * off, scale)
-    b.vx = Math.cos(ang) * sp
-    b.vy = Math.sin(ang) * sp
-    b.a = src.a
-    inherit(src, b)
-  }
-  burst(g, src.x, src.y, 12, [parseColor(spec.color), 0xffffff], 4)
-  ring(g, src.x, src.y, 1.4, 0xffffff, 0.3)
-  shout(g, src, 'Split!')
 }
 
-function rocket(g: Game, src: Body): void {
-  const sp = Math.hypot(src.vx, src.vy)
-  const ux = sp > 1e-3 ? src.vx / sp : 1
-  const uy = sp > 1e-3 ? src.vy / sp : 0
-  src.vx = ux * (sp + 12)
-  src.vy = uy * (sp + 12)
+/** The shot again at `scale`, at x, y, turned and in the state it was: what it splits, swells or shrinks into. */
+function remake(g: Game, src: Body, x: number, y: number, scale: number): Body | null {
+  if (!src.spec) return null
+  const b = spawnShot(g, src.spec, x, y, scale)
+  b.a = src.a
+  inherit(src, b)
+
+  return b
+}
+
+/** Whether `b` set at x, y would overlap the ground or anything standing. */
+function crowded(g: Game, b: Body, x: number, y: number): boolean {
+  if (y < b.r * 0.8) return true
+
+  return g.bodies.some(o => o !== b && !o.dead && o.kind !== 'ground' && touches(o, x, y, b.r * 0.85))
+}
+
+/** The color of what something gives off: fire's, frost's, a spark's, acid's, water's, or `fallback` for nothing. */
+function elementColor(m: Matter, fallback: number): number {
+  if (m.heat >= 0.3) return 0xff9a3a
+  if (m.heat <= -0.3) return 0xbfefff
+  if (m.electric >= 0.1) return 0xfff27a
+  if (m.acid >= 0.1) return 0x9be564
+  if (m.wet >= 0.3) return 0x5fc8ff
+
+  return fallback
+}
+
+/** How what it gives off moves as it leaves: heat rises as embers, cold and fumes hang as mist, the rest flies as sparks. */
+function elementParticle(m: Matter): ParticleKind {
+  if (m.heat >= 0.3) return 'ember'
+
+  return m.heat <= -0.3 || m.acid >= 0.1 ? 'smoke' : 'spark'
+}
+
+// On itself.
+
+/** A burst of speed in a straight line, gravity held off a moment. */
+function rocket(g: Game, src: Body, p: Settings): void {
+  const { ux, uy, sp } = headingOf(src)
+  const v = sp + 4 + 16 * p.strength
+  src.vx = ux * v
+  src.vy = uy * v
   src.noGravity = 0.7
   src.trail = 0.7
   src.drag = 0
   shout(g, src, 'Afterburner!')
 }
 
-/** Swells to nearly twice the size, and four times the weight, in mid-air. */
-function grow(g: Game, src: Body): void {
-  const spec = src.spec
-  if (!spec) return
-  const k = Math.min(1.9, 3.6 / (Math.max(spec.width, spec.height) * src.scale))
-  if (k <= 1.05) {
-    setBanner(g, 'Already huge!', 25)
-
-    return
-  }
-  src.dead = true
-  g.active.delete(src.id)
-  const b = spawnShot(g, spec, src.x, src.y + (src.hh * (k - 1)) / 2, src.scale * k)
-  b.vx = src.vx
-  b.vy = src.vy
-  b.a = src.a
-  b.av = src.av
-  inherit(src, b)
-  burst(g, src.x, src.y, 14, [parseColor(spec.color), 0xffffff], 3)
-  ring(g, src.x, src.y, Math.max(b.hw, b.hh) + 0.8, 0xffffff, 0.35)
-  shout(g, src, 'Supersize!')
-}
-
 /** Stops dead in the air and slams straight down. */
-function dive(g: Game, src: Body): void {
+function dive(g: Game, src: Body, p: Settings): void {
   const sp = Math.hypot(src.vx, src.vy)
   src.vx *= 0.12
-  src.vy = -Math.max(20, sp)
+  src.vy = -Math.max(8 + 24 * p.strength, sp)
   src.av *= 0.2
   src.gscale = Math.max(1, src.gscale)
   src.drag = 0
@@ -2393,9 +2817,9 @@ function dive(g: Game, src: Body): void {
  * Whips round and comes back fast and flat at the height it turned, spinning:
  * flung past a tower and turned behind it, it sweeps back through it.
  */
-function boomerang(g: Game, src: Body): void {
+function boomerang(g: Game, src: Body, p: Settings): void {
   const dir = src.vx >= 0 ? -1 : 1
-  src.vx = dir * Math.max(11, Math.abs(src.vx) * 1.25)
+  src.vx = dir * Math.max(7 + 8 * p.strength, Math.abs(src.vx) * 1.25)
   src.vy = 0
   src.noGravity = 0.55
   src.drag = 0
@@ -2404,13 +2828,631 @@ function boomerang(g: Game, src: Body): void {
   shout(g, src, 'Boomerang!')
 }
 
-/** Becomes a whirlpool that drags everything near into its eye. */
-function vortex(g: Game, src: Body): void {
+/** Springs up high off nothing, keeping its way across: over what stands in its path. */
+function leap(g: Game, src: Body, p: Settings): void {
+  src.vy = Math.max(0, src.vy) + 6 + 10 * p.strength
+  src.vx = side(src) * Math.max(Math.abs(src.vx), 5)
+  src.drag = 0
+  ring(g, src.x, src.y - src.hh, 0.9, 0xffffff, 0.3)
+  puff(g, src.x, src.y - src.hh, 3, 0xe8edf5, src.hw + 0.2, 0.35, 1.5)
+  shout(g, src, 'Boing!')
+}
+
+/** Locks on to the nearest bug it can see and chases it, flying straight at it, gravity forgotten, until it strikes something. */
+function seek(g: Game, src: Body, p: Settings): void {
+  src.seek = 1.5 + 2 * p.strength
+  src.quarry = quarryOf(g, src)?.id ?? -1
+  src.drag = 0
+  src.trail = src.seek
+  ring(g, src.x, src.y, src.r + 0.6, 0xff5e3a, 0.3)
+  shout(g, src, 'Locked on!')
+}
+
+/** Whether nothing standing lies on the straight line from `from` to `to`, but those two. */
+function inSight(g: Game, from: Body, to: Body): boolean {
+  const d = Math.hypot(to.x - from.x, to.y - from.y)
+  const steps = Math.ceil(d / 0.3)
+  for (let i = 1; i < steps; i++) {
+    const x = from.x + ((to.x - from.x) * i) / steps
+    const y = from.y + ((to.y - from.y) * i) / steps
+    if (g.bodies.some(o => o !== from && o !== to && !o.dead && (o.kind === 'block' || o.kind === 'bug') && touches(o, x, y, 0.1))) return false
+  }
+
+  return true
+}
+
+/** The bug a chase goes for: the nearest it can see, or the nearest if it sees none. */
+function quarryOf(g: Game, b: Body): Body | null {
+  const bugs = g.bodies.filter(o => o.kind === 'bug' && !o.dead).sort((p, q) => Math.hypot(p.x - b.x, p.y - b.y) - Math.hypot(q.x - b.x, q.y - b.y))
+
+  return bugs.find(o => inSight(g, b, o)) ?? bugs[0] ?? null
+}
+
+/** A step of a chase: turned toward its bug at chasing speed, unfallen. */
+function chase(g: Game, b: Body): void {
+  let bug = g.bodies.find(o => o.id === b.quarry && !o.dead) ?? null
+  if (!bug) {
+    bug = quarryOf(g, b)
+    b.quarry = bug ? bug.id : -1
+  }
+  const h = headingOf(b)
+  let ux = h.ux
+  let uy = h.uy
+  if (bug) {
+    const d = Math.hypot(bug.x - b.x, bug.y - b.y) || 1
+    ux = (bug.x - b.x) / d
+    uy = (bug.y - b.y) / d
+  }
+  const speed = Math.min(24, Math.max(13, h.sp))
+  const k = Math.min(1, 6 * DT)
+  b.vx += (ux * speed - b.vx) * k
+  b.vy += (uy * speed - b.vy) * k
+  b.noGravity = Math.max(b.noGravity, DT * 1.5)
+}
+
+/**
+ * Vanishes and appears again just over the nearest bug, or where there is
+ * room nearest over it, and drops on it; with no bug, a long way on along
+ * its flight.
+ */
+function teleport(g: Game, src: Body, p: Settings): void {
+  const bug = nearestBug(g, src.x, src.y)
+  let x: number
+  let y: number
+  if (bug) {
+    x = bug.x
+    y = bug.y + bug.r + src.r + 0.1
+    for (let i = 0; i < 30 && crowded(g, src, x, y); i++) y += 0.35
+  } else {
+    const h = headingOf(src)
+    x = src.x + h.ux * 6
+    y = Math.max(src.r, src.y + h.uy * 6)
+  }
+  const b = remake(g, src, x, y, src.scale)
+  if (!b) return
+  useUp(g, src)
+  b.vx = 0
+  b.vy = -(4 + 8 * p.strength)
+  b.av = src.av * 0.2
+  for (const at of [src, b]) {
+    ring(g, at.x, at.y, at.r + 0.8, 0xc9a7ff, 0.35)
+    burst(g, at.x, at.y, 10, [0xc9a7ff, 0xffffff], 3)
+  }
+  shout(g, src, 'Blink!')
+}
+
+/** Levels out and glides a long way, hardly sinking, before it comes down as before. */
+function glide(g: Game, src: Body, p: Settings): void {
+  src.glide = 1.6 + 2.4 * p.strength
+  src.gscale = 0.08
+  src.vx = side(src) * Math.max(Math.abs(src.vx), 7 + 6 * p.strength)
+  src.vy = 0.5
+  src.drag = 0
+  src.av = 0
+  shout(g, src, 'Glide!')
+}
+
+/** Turns springy: slammed down, it bounces off all it meets for the rest of its flight, hardly slowing. */
+function springy(g: Game, src: Body, p: Settings): void {
+  src.bounce = 0.82 + 0.13 * p.strength
+  src.friction = 0.05
+  for (const arb of g.arbiters.values()) if (arb.a === src || arb.b === src) arb.bounce = src.bounce
+  const sp = Math.hypot(src.vx, src.vy)
+  src.vx = side(src) * Math.max(Math.abs(src.vx), 6)
+  src.vy = -Math.max(7, sp * 0.8)
+  src.drag = 0
+  ring(g, src.x, src.y, src.r + 0.5, 0x7dff9b, 0.3)
+  shout(g, src, 'Boing!')
+}
+
+/** Many times heavier all at once, and charging on faster: a battering ram through what stands in its way. */
+function ram(g: Game, src: Body, p: Settings): void {
+  weigh(src, 3 + 6 * p.strength)
+  const { ux, uy, sp } = headingOf(src)
+  const v = sp + 3 + 6 * p.strength
+  src.vx = ux * v
+  src.vy = uy * v
+  src.noGravity = 0.4
+  src.drag = 0
+  src.trail = 0.5
+  ring(g, src.x, src.y, src.r + 0.6, 0xffd166, 0.3)
+  shout(g, src, 'Charge!')
+}
+
+/** Immensely heavier, dropping like a stone: it crushes what it lands on. */
+function heavy(g: Game, src: Body, p: Settings): void {
+  weigh(src, 6 + 14 * p.strength)
+  src.gscale = 2.5
+  src.vx *= 0.7
+  src.vy = Math.min(src.vy, -4)
+  src.drag = 0
+  puff(g, src.x, src.y, 3, 0x5c5c66, src.r, 0.4, 1)
+  shout(g, src, 'Heavyweight!')
+}
+
+/** Ghostly for a moment: it passes through whatever stands, then turns solid wherever it is, bursting apart what it is inside. */
+function phase(g: Game, src: Body, p: Settings): void {
+  src.ghost = 0.5 + 0.8 * p.strength
+  src.drag = 0
+  ring(g, src.x, src.y, src.r + 0.7, 0xbfe8ff, 0.35)
+  shout(g, src, 'Phase!')
+}
+
+/** A ghostly shot turning solid: what it is inside is torn and thrown off it. */
+function solidify(g: Game, b: Body): void {
+  const s = settingsOf(b, 'phase').strength
+  for (const o of g.bodies) {
+    if (o === b || o.dead || o.invMass === 0 || !touches(o, b.x, b.y, b.r * 0.6)) continue
+    const dx = o.x - b.x
+    const dy = o.y - b.y
+    const d = Math.hypot(dx, dy) || 1
+    shove(o, dx / d, dy / d, 4 + 8 * s, 14)
+    if (o.kind !== 'shot') o.hit += 2 + 8 * s
+  }
+  ring(g, b.x, b.y, b.r + 1, 0xbfe8ff, 0.35)
+  burst(g, b.x, b.y, 12, [0xbfe8ff, 0xffffff], 4)
+}
+
+/** Spins and bores straight on through anything in its way, steel and all, for a moment. */
+function drill(g: Game, src: Body, p: Settings): void {
+  src.drill = 0.6 + 1.2 * p.strength
+  const { ux, uy, sp } = headingOf(src)
+  const v = Math.max(sp, 12)
+  src.vx = ux * v
+  src.vy = uy * v
+  src.noGravity = src.drill
+  src.drag = 0
+  src.av = -side(src) * 40
+  shout(g, src, 'Drill!')
+}
+
+/** Set spinning hard the way it goes, gripping, so it races along the ground once it lands. */
+function roll(g: Game, src: Body, p: Settings): void {
+  const dir = side(src)
+  src.av = -dir * (15 + 25 * p.strength)
+  src.vx += dir * 2
+  src.vy = Math.min(src.vy, -2)
+  src.friction = 1
+  shout(g, src, 'Roll out!')
+}
+
+/** Spins furiously for a while, grinding away whatever it touches, the harder it is against that the faster. */
+function spin(g: Game, src: Body, p: Settings): void {
+  src.grind = 1.5 + 2.5 * p.strength
+  src.av = -side(src) * 45
+  shout(g, src, 'Buzzsaw!')
+}
+
+/** A step of a shot grinding what it touches: that worn down, and sparks thrown. */
+function grinding(g: Game, arb: Arbiter): void {
+  const s = arb.a.grind > 0 ? arb.a : arb.b.grind > 0 ? arb.b : null
+  if (!s) return
+  const o = s === arb.a ? arb.b : arb.a
+  if (o.invMass === 0 || o.dead) return
+  o.wear += 0.06 * felt(s.matter, o.matter)
+  if (dice.roll() < 0.25) {
+    const c = arb.cs[0]!
+    burst(g, c.x, c.y, 1, SPARKS, 3)
+  }
+}
+
+/** A step of what a move set going on a shot: a chase, a glide, a ghostly passage, boring, grinding. */
+function keepMoving(g: Game, b: Body): void {
+  if (b.seek > 0) {
+    b.seek = Math.max(0, b.seek - DT)
+    chase(g, b)
+  }
+  if (b.glide > 0) {
+    b.glide = Math.max(0, b.glide - DT)
+    b.gscale = b.glide > 0 ? 0.08 : b.spec && isFloaty(b.spec) ? 0.3 : 1
+    b.av *= 0.9
+  }
+  if (b.ghost > 0) {
+    b.ghost = Math.max(0, b.ghost - DT)
+    if (b.ghost === 0) solidify(g, b)
+  }
+  if (b.drill > 0) b.drill = Math.max(0, b.drill - DT)
+  if (b.grind > 0) {
+    b.grind = Math.max(0, b.grind - DT)
+    // Driven: it keeps spinning as it grinds.
+    b.av = (b.av < 0 ? -1 : 1) * Math.max(Math.abs(b.av), 40)
+  }
+}
+
+/** Swells to nearly twice the size, and four times the weight, in mid-air. */
+function grow(g: Game, src: Body, p: Settings): void {
+  const spec = src.spec
+  if (!spec) return
+  const k = Math.min(1.5 + 0.8 * p.strength, 3.6 / (Math.max(spec.width, spec.height) * src.scale))
+  if (k <= 1.05) {
+    setBanner(g, 'Already huge!', 25)
+
+    return
+  }
+  const b = remake(g, src, src.x, src.y + (src.hh * (k - 1)) / 2, src.scale * k)
+  if (!b) return
+  useUp(g, src)
+  b.vx = src.vx
+  b.vy = src.vy
+  b.av = src.av
+  burst(g, src.x, src.y, 14, [parseColor(spec.color), 0xffffff], 3)
+  ring(g, src.x, src.y, Math.max(b.hw, b.hh) + 0.8, 0xffffff, 0.35)
+  shout(g, src, 'Supersize!')
+}
+
+/** Shrinks to a fraction of its size and keeps all its weight, flying on faster: a small, dense slug. */
+function shrink(g: Game, src: Body, p: Settings): void {
+  const spec = src.spec
+  if (!spec) return
+  const scale = Math.max(0.12 / Math.min(spec.width, spec.height), src.scale * (0.5 - 0.25 * p.strength))
+  if (scale >= src.scale * 0.95) {
+    setBanner(g, 'Already tiny!', 25)
+
+    return
+  }
+  const b = remake(g, src, src.x, src.y, scale)
+  if (!b) return
+  useUp(g, src)
+  weigh(b, src.mass / b.mass)
+  const { ux, uy, sp } = headingOf(src)
+  const v = sp * 1.4 + 2
+  b.vx = ux * v
+  b.vy = uy * v
+  b.av = src.av
+  b.drag = 0
+  burst(g, src.x, src.y, 12, [src.color, 0xffffff], 3)
+  ring(g, src.x, src.y, src.r + 0.4, 0xffffff, 0.3)
+  shout(g, src, 'Shrink!')
+}
+
+/** Wrapped for a while in what it gives off: alight, freezing, crackling, dripping or fuming, it does that to all within reach. */
+function aura(g: Game, src: Body, p: Settings): void {
+  src.aura = 2 + 3 * p.strength
+  ring(g, src.x, src.y, p.reach, elementColor(p.gives, src.color), 0.4)
+  shout(g, src, 'Aura!')
+}
+
+/** A step of an aura: what is within reach is given off on, the nearer the more, and seen streaming off it. */
+function radiate(g: Game, b: Body): void {
+  b.aura = Math.max(0, b.aura - DT)
+  const p = settingsOf(b, 'aura')
+  for (const o of around(g, b.x, b.y, p.reach, b)) wash(g, p.gives, o.b, DT * 1.5 * (0.3 + 0.7 * o.f))
+  if (dice.roll() < 0.5) {
+    const ang = dice.roll() * Math.PI * 2
+    const r = Math.min(b.r, 1) + 0.2
+    particle(g, elementParticle(p.gives), b.x + Math.cos(ang) * r, b.y + Math.sin(ang) * r, Math.cos(ang) * 1.5, Math.sin(ang) * 1.5 + 0.5, 0.45, elementColor(p.gives, b.color), 0.12)
+  }
+}
+
+// Into many.
+
+/** Breaks into `count` smaller copies of itself, fanning out. */
+function split(g: Game, src: Body, p: Settings): void {
+  const spec = src.spec
+  if (!spec) return
+  const n = p.count
+  useUp(g, src)
+  const scale = Math.max(src.scale * 0.62 * Math.sqrt(3 / Math.max(3, n)), 0.25 / Math.min(spec.width, spec.height))
+  const sp = Math.hypot(src.vx, src.vy)
+  const base = Math.atan2(src.vy, src.vx)
+  for (let i = 0; i < n; i++) {
+    const turn = (i - (n - 1) / 2) * 0.22
+    const ang = base + turn
+    const off = turn * 4
+    const b = remake(g, src, src.x - Math.sin(ang) * off, src.y + Math.cos(ang) * off, scale)
+    if (!b) continue
+    b.vx = Math.cos(ang) * sp
+    b.vy = Math.sin(ang) * sp
+  }
+  burst(g, src.x, src.y, 12, [parseColor(spec.color), 0xffffff], 4)
+  ring(g, src.x, src.y, 1.4, 0xffffff, 0.3)
+  shout(g, src, 'Split!')
+}
+
+/** Bursts into a spray of many small copies of itself, flying wide. */
+function swarm(g: Game, src: Body, p: Settings): void {
+  const spec = src.spec
+  if (!spec) return
+  const n = p.count
+  useUp(g, src)
+  const scale = Math.max(src.scale * 0.3, 0.18 / Math.min(spec.width, spec.height))
+  const sp = Math.max(8, Math.hypot(src.vx, src.vy))
+  const base = Math.atan2(src.vy, src.vx)
+  for (let i = 0; i < n; i++) {
+    const ang = base + (i / Math.max(1, n - 1) - 0.5) * 1.3 + (dice.roll() - 0.5) * 0.15
+    const b = remake(g, src, src.x + Math.cos(ang) * 0.35, src.y + Math.sin(ang) * 0.35, scale)
+    if (!b) continue
+    const speed = sp * (0.85 + dice.roll() * 0.3)
+    b.vx = Math.cos(ang) * speed
+    b.vy = Math.sin(ang) * speed
+    b.av = (dice.roll() - 0.5) * 10
+  }
+  burst(g, src.x, src.y, 14, [parseColor(spec.color), 0xffffff], 5)
+  shout(g, src, 'Swarm!')
+}
+
+/** Copies of itself, full size, appear beside it, by turns either side of its flight, and fly on with it. */
+function clone(g: Game, src: Body, p: Settings): void {
+  if (!src.spec) return
+  const { ux, uy } = headingOf(src)
+  for (let i = 0; i < p.count; i++) {
+    const k = (Math.floor(i / 2) + 1) * (i % 2 ? -1 : 1) * src.r * 2.1
+    const x = src.x - uy * k
+    const y = src.y + ux * k
+    if (crowded(g, src, x, y)) continue
+    const b = remake(g, src, x, y, src.scale)
+    if (!b) continue
+    b.vx = src.vx
+    b.vy = src.vy
+    b.av = src.av
+    burst(g, x, y, 8, [src.color, 0xffffff], 3)
+  }
+  ring(g, src.x, src.y, src.r + 0.8, 0xffffff, 0.3)
+  shout(g, src, 'Clone!')
+}
+
+/** Copies of itself rain out of the sky on the nearest bug, one after another. */
+function rain(g: Game, src: Body, p: Settings): void {
+  if (!src.spec) return
+  const bug = nearestBug(g, src.x, src.y)
+  const x0 = bug ? bug.x : src.x + side(src) * 5
+  const n = p.count
+  for (let i = 0; i < n; i++) {
+    const x = x0 + (i - (n - 1) / 2) * 1.1 + (dice.roll() - 0.5) * 0.3
+    const b = remake(g, src, x, WORLD_H + 1.5 + i * 1.4, src.scale * 0.7)
+    if (!b) continue
+    b.vx = 0
+    b.vy = -10 - 6 * p.strength
+    b.av = (dice.roll() - 0.5) * 6
+  }
+  shout(g, src, 'Incoming!')
+}
+
+/** Bursts into shards of itself that fly on ahead: their broken edges as keen as it is hard. */
+function shrapnel(g: Game, src: Body, p: Settings): void {
+  const before = g.bodies.length
   src.dead = true
-  g.active.delete(src.id)
-  g.effects.push({ kind: 'vortex', x: src.x, y: Math.max(1, src.y), t: 0, life: 1.8, r: 4.5, color: src.color })
+  shatter(g, src)
+  const base = Math.atan2(src.vy, src.vx)
+  const sp = Math.max(8, Math.hypot(src.vx, src.vy)) * (1 + 0.4 * p.strength)
+  for (const b of g.bodies.slice(before)) {
+    b.matter = { ...b.matter, sharp: Math.max(b.matter.sharp, b.matter.hard) }
+    const ang = base + (dice.roll() - 0.5) * 0.7
+    b.vx = Math.cos(ang) * sp
+    b.vy = Math.sin(ang) * sp
+  }
+  shout(g, src, 'Shrapnel!')
+}
+
+// Around it.
+
+/**
+ * How far a thing going off reaches: wider the more violently it goes off,
+ * far wider for the most violent, and wider the more of it there is (its
+ * area in square meters). A firecracker reaches about a meter, a stick of
+ * dynamite three, a big bomb five; the most violent thing there is, big,
+ * clears a level.
+ */
+export function blastRadius(explodes: number, area: number): number {
+  const size = Math.sqrt(Math.max(0.01, area))
+
+  return 1.13 * Math.sqrt(size) * Math.exp(1.875 * Math.min(1, Math.max(0, explodes)))
+}
+
+/** Blows up, as wide as how violently it goes off and how much of it there is: what it held flies as far. */
+function explode(g: Game, src: Body): void {
+  useUp(g, src)
+  const R = blastRadius(Math.max(0.4, src.matter.explodes), src.area)
+  spill(g, src, R)
+  blastAt(g, src.x, src.y, R, src)
+  shout(g, src, 'KABOOM!', 30)
+}
+
+/** Becomes a whirlpool that drags everything near into its eye. */
+function vortex(g: Game, src: Body, p: Settings): void {
+  useUp(g, src)
+  g.effects.push({ kind: 'vortex', x: src.x, y: Math.max(1, src.y), t: 0, life: 1.2 + 1.2 * p.strength, r: p.reach, color: src.color, power: p.strength, spin: 1 })
   shout(g, src, 'Vortex!', 30)
 }
+
+/** Collapses to a point, yanking everything near straight into it, then flings it all back out. */
+function implode(g: Game, src: Body, p: Settings): void {
+  useUp(g, src)
+  g.effects.push({ kind: 'vortex', x: src.x, y: Math.max(1, src.y), t: 0, life: 0.55, r: p.reach, color: src.color, power: p.strength, spin: 0, burst: p.strength })
+  shout(g, src, 'Implode!', 30)
+}
+
+/** A gale out of it along its flight: what is ahead within reach is blown away, the lighter the farther, and hardly hurt. */
+function gust(g: Game, src: Body, p: Settings): void {
+  const { ux, uy } = headingOf(src)
+  for (const o of around(g, src.x, src.y, p.reach, src)) {
+    const along = o.ux * ux + o.uy * uy
+    if (along < 0.1 && o.d > 0.6) continue
+    const k = o.f * (0.6 + 0.4 * Math.max(0, along))
+    const density = o.b.mass / Math.max(0.01, o.b.area)
+    const dv = Math.min(16, ((6 + 10 * p.strength) * k) / Math.max(0.4, density))
+    o.b.vx += ux * dv
+    o.b.vy += uy * dv + 1.5 * k
+    if (o.b.kind !== 'shot') o.b.hit += 0.5 * k
+  }
+  for (let i = 0; i < 14; i++) {
+    const s = (dice.roll() - 0.5) * 1.2
+    const v = 14 + dice.roll() * 8
+    particle(g, 'spark', src.x - uy * s, src.y + ux * s, ux * v + (dice.roll() - 0.5) * 2, uy * v + (dice.roll() - 0.5) * 2, 0.4, 0xe6f2ff, 0.14)
+  }
+  ring(g, src.x, src.y, 1.2, 0xe6f2ff, 0.3)
+  shout(g, src, 'Whoosh!')
+}
+
+/** A ring of force: everything within reach battered and thrown back, the nearer the harder, and nothing burnt. */
+function shockwave(g: Game, src: Body, p: Settings): void {
+  shockwaveAt(g, src.x, src.y, p.reach, p.strength, src)
+  shout(g, src, 'Boom!')
+}
+
+function shockwaveAt(g: Game, x: number, y: number, R: number, s: number, skip?: Body): void {
+  const harm = 1 + 9 * s
+  const push = 3 + 9 * s
+  for (const o of around(g, x, y, R, skip)) {
+    shove(o.b, o.ux, o.uy, push * o.f, 16)
+    o.b.vy += o.f
+    o.b.av += (dice.roll() - 0.5) * 4 * o.f
+    if (o.b.kind !== 'shot') o.b.hit += harm * o.f
+  }
+  ring(g, x, y, R, 0xffffff, 0.4)
+  ring(g, x, y, R * 0.6, 0xbcd8ff, 0.3)
+  burst(g, x, y, 10, [0xffffff, 0xbcd8ff], 5)
+}
+
+/**
+ * Gives off all at once what it gives off, over everything within reach: a
+ * flash of heat lights what burns, a burst of cold freezes, a splash soaks,
+ * a discharge jolts, acid eats.
+ */
+function nova(g: Game, src: Body, p: Settings): void {
+  const m = p.gives
+  for (const o of around(g, src.x, src.y, p.reach, src)) {
+    wash(g, m, o.b, (0.4 + 1.2 * p.strength) * (0.5 + 0.5 * o.f))
+    shove(o.b, o.ux, o.uy, (1 + 3 * p.strength) * o.f, 8)
+    if (o.b.kind !== 'shot') o.b.hit += 0.6 * o.f
+  }
+  const c = elementColor(m, src.color)
+  ring(g, src.x, src.y, p.reach, c, 0.45)
+  ring(g, src.x, src.y, p.reach * 0.55, 0xffffff, 0.3)
+  const kind = elementParticle(m)
+  for (let i = 0; i < 18; i++) {
+    const ang = (i / 18) * Math.PI * 2
+    particle(g, kind, src.x, src.y, Math.cos(ang) * p.reach * 2.2, Math.sin(ang) * p.reach * 2.2, 0.45, c, 0.16)
+  }
+  shout(g, src, 'Burst!')
+}
+
+/** The ground shakes under it and around, swaying what stands there until it topples. */
+function quake(g: Game, src: Body, p: Settings): void {
+  g.effects.push({ kind: 'quake', x: src.x, y: 0, t: 0, life: 0.9 + 0.9 * p.strength, r: p.reach, color: 0x8a7a66, power: p.strength })
+  shout(g, src, 'Quake!', 30)
+}
+
+/** Everything within reach either side of it floats up into the air, and falls when it lets go. */
+function lift(g: Game, src: Body, p: Settings): void {
+  g.effects.push({ kind: 'lift', x: src.x, y: 0, t: 0, life: 0.9 + 0.9 * p.strength, r: p.reach, color: 0xb9f6ff, power: p.strength })
+  shout(g, src, 'Lift-off!', 30)
+}
+
+/** Becomes a twister set down on the ground under it, sweeping on the way it flew. */
+function tornado(g: Game, src: Body, p: Settings): void {
+  useUp(g, src)
+  g.effects.push({ kind: 'tornado', x: src.x, y: 0, t: 0, life: 1 + p.strength, r: p.reach, color: 0xcfd8e6, power: p.strength, vx: side(src) * (1.5 + 2 * p.strength) })
+  shout(g, src, 'Twister!', 30)
+}
+
+/** Water and nothing else, for a wave of nothing in particular. */
+const WATER = matterOf({ wet: 1, hard: 0 })
+
+/** Becomes a wave of what it gives off, water if that is nothing, rolling along the ground the way it flew. */
+function wave(g: Game, src: Body, p: Settings): void {
+  useUp(g, src)
+  const m = p.gives
+  const gives = Math.abs(m.heat) > 0.2 || m.wet > 0.2 || m.acid > 0.05 || m.electric >= 0.1 ? m : WATER
+  const dir = side(src)
+  g.effects.push({
+    kind: 'wave',
+    x: src.x - dir,
+    y: 0,
+    t: 0,
+    life: 0.9 + 0.9 * p.strength,
+    r: p.reach,
+    color: elementColor(gives, 0x5fc8ff),
+    power: p.strength,
+    vx: dir * (4 + 3 * p.strength),
+    gives,
+  })
+  shout(g, src, 'Wave!', 30)
+}
+
+/** Yanks everything with iron in it within reach toward itself, the more iron the harder. */
+function magnet(g: Game, src: Body, p: Settings): void {
+  for (const o of around(g, src.x, src.y, p.reach, src)) {
+    const iron = o.b.matter.iron
+    if (iron < 0.05) continue
+    const dv = Math.min(15, (6 + 14 * p.strength) * iron * (0.4 + 0.6 * o.f))
+    o.b.vx -= o.ux * dv
+    o.b.vy -= o.uy * dv
+  }
+  ring(g, src.x, src.y, p.reach, 0x7fb2ff, 0.45)
+  ring(g, src.x, src.y, p.reach * 0.5, 0x7fb2ff, 0.35)
+  shout(g, src, 'Magnetize!')
+}
+
+/** The first thing a bolt straight down at `x` meets, `skip` aside: what stands highest there, or the ground. */
+function struckAt(g: Game, x: number, skip: Body): { body: Body | null; y: number } {
+  for (let y = WORLD_H + 2; y > 0; y -= 0.1) {
+    const b = g.bodies.find(o => o !== skip && !o.dead && o.kind !== 'ground' && touches(o, x, y, 0.05))
+    if (b) return { body: b, y }
+  }
+
+  return { body: null, y: 0 }
+}
+
+/**
+ * Bolts out of the sky on the nearest bugs within reach, each striking the
+ * first thing over its bug: its full charge runs on through whatever that
+ * touches that carries it, it lights what burns, and its crack breaks what
+ * is near.
+ */
+function lightning(g: Game, src: Body, p: Settings): void {
+  const dist = (b: Body) => Math.hypot(b.x - src.x, b.y - src.y)
+  const marks = g.bodies
+    .filter(b => b.kind === 'bug' && !b.dead && dist(b) <= p.reach)
+    .sort((a, b) => dist(a) - dist(b))
+    .slice(0, p.count)
+    .map(b => b.x)
+  if (marks.length === 0) marks.push(src.x)
+  const links = linksOf(g)
+  for (const x of marks) {
+    const hit = struckAt(g, x, src)
+    g.effects.push({ kind: 'bolt', x: x + (dice.roll() - 0.5) * 1.5, y: WORLD_H + 3, x2: x, y2: hit.y, t: 0, life: 0.35, r: 0, color: 0xfff6b0 })
+    if (hit.body) {
+      shockFrom(g, hit.body, 1, 0.3 + 0.5 * p.strength, false, links)
+      expose(g, hit.body, { heat: 1, wet: 0, acid: 0 }, 0.3)
+    }
+    for (const o of around(g, x, hit.y, 1.2, src)) {
+      shove(o.b, o.ux, o.uy, (2 + 4 * p.strength) * o.f, 10)
+      if (o.b.kind !== 'shot') o.b.hit += (1.5 + 5 * p.strength) * o.f
+    }
+    burst(g, x, hit.y, 10, [0xfff6b0, 0xffffff, 0xbfe0ff], 5)
+  }
+  shout(g, src, 'Thunderstrike!', 30)
+}
+
+/** A bolt leaps from it to the nearest bug or conductor within reach, then on from that to the next, `count` times. */
+function chain(g: Game, src: Body, p: Settings): void {
+  const links = linksOf(g)
+  const struck = new Set<Body>([src])
+  let from = { x: src.x, y: src.y }
+  for (let i = 0; i < p.count; i++) {
+    let next: Body | null = null
+    let best = p.reach
+    for (const b of g.bodies) {
+      if (b.dead || struck.has(b) || b.kind === 'ground' || b.kind === 'shot') continue
+      if (b.kind !== 'bug' && conductance(b) < CARRIES) continue
+      const d = Math.hypot(b.x - from.x, b.y - from.y)
+      if (d < best) {
+        best = d
+        next = b
+      }
+    }
+    if (!next) break
+    struck.add(next)
+    g.effects.push({ kind: 'bolt', x: from.x, y: from.y, x2: next.x, y2: next.y, t: 0, life: 0.3, r: 0, color: 0xbfe0ff })
+    shockFrom(g, next, 1, 0.3 + 0.5 * p.strength, false, links)
+    burst(g, next.x, next.y, 5, [0xfff6b0, 0xbfe0ff], 3)
+    from = { x: next.x, y: next.y }
+  }
+  if (struck.size === 1) ring(g, src.x, src.y, p.reach, 0xbfe0ff, 0.35)
+  shout(g, src, 'Chain lightning!', 30)
+}
+
 
 // ---------------------------------------------------------------------------
 // Matter: the world's chemistry. Every body and every round has the same nine
@@ -2511,7 +3553,7 @@ function expose(g: Game, b: Body, e: Exposure, dose: number): void {
     // Water on something hot hisses off as steam, cooling it.
     if (b.warm > 0.2) {
       b.warm = Math.max(0, b.warm - e.wet * dose * 6)
-      if (Math.random() < 0.3) puff(g, b.x, b.y + b.hh, 1, 0xe8edf5, b.hw * 2, 0.35)
+      if (dice.roll() < 0.3) puff(g, b.x, b.y + b.hh, 1, 0xe8edf5, b.hw * 2, 0.35)
     }
     // What is hot itself turns it to steam.
     if (Math.max(m.heat, b.warm) < 0.5) b.soak = Math.max(b.soak, 2 + 4 * e.wet)
@@ -2646,9 +3688,9 @@ function jolt(g: Game, b: Body, power: number, dose: number): void {
   }
 }
 
-/** A lit thing that explodes going off: the harder it explodes, and the bigger it is, the wider. */
+/** A lit thing that explodes going off: the harder it explodes, and the more of it there is, the wider. */
 function detonate(g: Game, b: Body): void {
-  const R = 0.8 + 2.6 * b.matter.explodes + 0.3 * Math.min(b.r, 2)
+  const R = blastRadius(b.matter.explodes, b.area)
   b.fuse = -1
   g.active.delete(b.id)
   destroy(g, b)
@@ -2677,6 +3719,7 @@ function stepMatter(g: Game): void {
   for (const b of g.bodies) {
     if (b.dead || b.kind === 'ground') continue
     const m = b.matter
+    if (b.aura > 0) radiate(g, b)
     if (b.fire > 0) {
       b.fire = Math.max(0, b.fire - DT)
       const burnt = 0.45 * Math.max(0.1, m.burns) * frailty(b) * DT
@@ -2685,10 +3728,10 @@ function stepMatter(g: Game): void {
       // Charred, it breaks at less of a knock.
       if (Number.isFinite(b.strength)) b.wear += burnt * b.strength
       const top = b.y + Math.min(b.hh, b.r) * 0.6
-      if (Math.random() < 0.18) {
-        particle(g, 'ember', b.x + (Math.random() - 0.5) * b.hw * 1.6, top, (Math.random() - 0.5) * 1.2, 1.5 + Math.random() * 1.5, 0.5 + Math.random() * 0.5, FIRE[Math.floor(Math.random() * 3)]!, 0.06)
+      if (dice.roll() < 0.18) {
+        particle(g, 'ember', b.x + (dice.roll() - 0.5) * b.hw * 1.6, top, (dice.roll() - 0.5) * 1.2, 1.5 + dice.roll() * 1.5, 0.5 + dice.roll() * 0.5, FIRE[Math.floor(dice.roll() * 3)]!, 0.06)
       }
-      if (Math.random() < 0.05) puff(g, b.x, top + 0.3, 1, 0x2e2e38, b.hw, 0.45 + Math.min(b.r, 1) * 0.3, 0.6)
+      if (dice.roll() < 0.05) puff(g, b.x, top + 0.3, 1, 0x2e2e38, b.hw, 0.45 + Math.min(b.r, 1) * 0.3, 0.6)
     }
     if (b.fuse >= 0) {
       b.fuse -= DT
@@ -2719,10 +3762,11 @@ const CHARRED = 0.12
 /**
  * What is at work on a body, a letter each, for drawing: blackened by fire
  * (c), glowing hot (h), alight (f), lit to go off (x), soaked (w), frozen (i),
- * shocked (z), being eaten (a).
+ * shocked (z), being eaten (a), passing ghostly through things (g).
  */
 export function elementCode(b: Body): string {
   let s = ''
+  if (b.ghost > 0) s += 'g'
   if (b.char >= CHARRED) s += 'c'
   if (b.warm >= GLOWING && b.fire <= 0) s += 'h'
   if (b.fire > 0) s += 'f'
@@ -2885,7 +3929,7 @@ function emit(g: Game, b: Body): void {
     const n = Math.ceil(r.count / rings)
     b.ammoLeft--
     b.ammoWait = Math.max(4, gap)
-    const turn = Math.random() * Math.PI * 2
+    const turn = dice.roll() * Math.PI * 2
     for (let i = 0; i < n; i++) {
       const ang = turn + (i * Math.PI * 2) / n
       const out = b.r * 0.8
@@ -2901,7 +3945,7 @@ function emit(g: Game, b: Body): void {
   for (let i = 0; i < now; i++) {
     b.ammoLeft--
     const m = muzzle(b)
-    const ang = b.a + FACE[p.facing] + (Math.random() * 2 - 1) * ((r.spread * Math.PI) / 180)
+    const ang = b.a + FACE[p.facing] + (dice.roll() * 2 - 1) * ((r.spread * Math.PI) / 180)
     addPellet(g, b, r, m.x, m.y, ang, color)
     b.vx -= Math.cos(ang) * kick
     b.vy -= Math.sin(ang) * kick
@@ -2911,7 +3955,7 @@ function emit(g: Game, b: Body): void {
 
 /** A round out of `from` along `ang`, carried on at the shot's own speed. */
 function addPellet(g: Game, from: Body, round: Round, x: number, y: number, ang: number, color: number): void {
-  const sp = round.speed * (0.92 + Math.random() * 0.16)
+  const sp = round.speed * (0.92 + dice.roll() * 0.16)
   g.pellets.push({ round, x, y, vx: from.vx + Math.cos(ang) * sp, vy: from.vy + Math.sin(ang) * sp, age: 0, color, done: false, bounces: 0 })
 }
 
@@ -2921,26 +3965,29 @@ function splash(g: Game, p: Pellet): void {
   burst(g, p.x, p.y, Math.min(4, 2 + Math.round(p.round.punch)), [p.color, 0xffffff], 2.5)
 }
 
-/** An explosion of radius R: everything near shoved out and hurt, the nearer the more. */
-function blastAt(g: Game, x: number, y: number, R: number): void {
-  for (const b of g.bodies) {
-    if (b.invMass === 0 || b.dead) continue
-    const dx = b.x - x
-    const dy = b.y - y
-    const d = Math.hypot(dx, dy)
-    const reach = R + Math.min(b.r, 1) * 0.5
-    if (d > reach) continue
-    const f = 1 - d / reach
-    const ux = d > 1e-3 ? dx / d : 0
-    const uy = d > 1e-3 ? dy / d : 1
-    const dv = Math.min(18, (2 + 2.5 * R) * f * b.invMass)
-    b.vx += ux * dv
-    b.vy += uy * dv + 1.5 * f
-    b.av += (Math.random() - 0.5) * 5 * f
-    if (b.kind !== 'shot') b.hit += (1 + 1.4 * R) * f
-    scorch(g, b, f)
+/**
+ * An explosion of radius R: everything near shoved out and hurt, the nearer
+ * the more, and far harder the wider it is. A small one breaks glass and
+ * wood beside it, a middling one stone, a big one steel; the biggest break
+ * all they reach but their edge.
+ */
+function blastAt(g: Game, x: number, y: number, R: number, skip?: Body): void {
+  const harm = blastHarm(R)
+  const push = 2 + 3 * R
+  for (const o of around(g, x, y, R, skip)) {
+    const b = o.b
+    shove(b, o.ux, o.uy, push * o.f, 18 + R)
+    b.vy += 1.5 * o.f
+    b.av += (dice.roll() - 0.5) * 5 * o.f
+    if (b.kind !== 'shot') b.hit += harm * o.f
+    scorch(g, b, o.f)
   }
   fireball(g, x, y, R)
+}
+
+/** The blow at the heart of a blast of radius R. */
+export function blastHarm(R: number): number {
+  return 1 + 2 * Math.pow(R, 1.6)
 }
 
 /** A round at its end: it goes off if it explodes, else leaves a puff. */
@@ -3074,30 +4121,11 @@ function stepPellets(g: Game): void {
   }
 }
 
-/** The shot's ability, at the player's click or space. */
-export function trigger(g: Game): boolean {
-  if (g.phase !== 'flying' || g.abilityUsed) return false
-  const shots = shotBodies(g)
-  const src = shots[0]
-  if (!src) return false
-  g.abilityUsed = true
-  if (g.activeAbility === 'explode') explode(g, src)
-  else if (g.activeAbility === 'split') split(g, src)
-  else if (g.activeAbility === 'rocket') rocket(g, src)
-  else if (g.activeAbility === 'grow') grow(g, src)
-  else if (g.activeAbility === 'dive') dive(g, src)
-  else if (g.activeAbility === 'boomerang') boomerang(g, src)
-  else if (g.activeAbility === 'vortex') vortex(g, src)
-  else if (g.activeAbility === 'shoot') shoot(g, src)
-  // A flash round what the power left flying, where the flight on screen hands over.
-  for (const b of shotBodies(g)) b.powerAt = g.frame
-  cull(g)
-
-  return true
-}
 
 function isCalm(g: Game): boolean {
-  if (g.effects.some(fx => fx.kind === 'vortex')) return false
+  if (g.effects.some(fx => LASTING.has(fx.kind))) return false
+  // Nor while a move is still at work on a shot.
+  if (g.bodies.some(b => !b.dead && (b.aura > 0 || b.ghost > 0 || b.seek > 0 || b.drill > 0 || b.grind > 0))) return false
   if (g.pellets.length > 0 || g.bodies.some(b => b.ammoLeft > 0)) return false
   // Fire burns itself out, a lit fuse goes off, acid finishes eating, and what glows hot cools.
   if (g.bodies.some(b => !b.dead && (b.fire > 0 || b.fuse >= 0 || b.corrode > 0 || b.warm >= GLOWING))) return false
@@ -3113,6 +4141,8 @@ function isCalm(g: Game): boolean {
 
 function endTurn(g: Game): void {
   g.active.clear()
+  // A move not made by the end of its turn is not made at all.
+  for (const b of g.bodies) b.armed = 'none'
   if (bugsLeft(g) > 0 && g.shots > 0) {
     g.phase = 'waiting'
 
@@ -3200,15 +4230,25 @@ export function tick(g: Game): boolean {
         for (const b of g.bodies) {
           if (b.kind !== 'shot' || b.dead || b.trail <= 0) continue
           b.trail -= DT
-          particle(g, 'spark', b.x - b.vx * 0.03, b.y - b.vy * 0.03, -b.vx * 0.2 + (Math.random() - 0.5) * 2, -b.vy * 0.2 + (Math.random() - 0.5) * 2, 0.3, Math.random() > 0.5 ? 0xffb347 : 0xff5e3a, 0.09)
-          if (Math.random() < 0.25) particle(g, 'smoke', b.x - b.vx * 0.05, b.y - b.vy * 0.05, -b.vx * 0.1, -b.vy * 0.1, 0.6, 0x9a9aa4, 0.3)
+          particle(g, 'spark', b.x - b.vx * 0.03, b.y - b.vy * 0.03, -b.vx * 0.2 + (dice.roll() - 0.5) * 2, -b.vy * 0.2 + (dice.roll() - 0.5) * 2, 0.3, dice.roll() > 0.5 ? 0xffb347 : 0xff5e3a, 0.09)
+          if (dice.roll() < 0.25) particle(g, 'smoke', b.x - b.vx * 0.05, b.y - b.vy * 0.05, -b.vx * 0.1, -b.vy * 0.1, 0.6, 0x9a9aa4, 0.3)
         }
         for (const b of g.bodies) if (b.ammoLeft > 0 && !b.dead) emit(g, b)
-        for (const b of shotBodies(g)) {
-          if (g.activeAbility === 'explode' && !g.abilityUsed && b.hit > 0.25) {
+        // A move that goes off when the shot strikes something does so, unclicked.
+        if (!g.abilityUsed && goesOffOnHit(g.activeAbility)) {
+          const b = shotBodies(g).find(s => s.hit > 0.25)
+          if (b) {
             g.abilityUsed = true
-            explode(g, b)
+            power(g, b, g.activeAbility, true)
           }
+        }
+        // What a move left armed makes its next move as it strikes something; a chase ends there.
+        for (const b of g.bodies.filter(s => s.kind === 'shot' && !s.dead && s.hit > 0.25)) {
+          b.seek = 0
+          if (b.armed === 'none') continue
+          const move = b.armed
+          b.armed = 'none'
+          act(g, b, move)
         }
       }
       cull(g)
@@ -3579,12 +4619,37 @@ export function render(g: Game, cols: number, rows: number): Run[][] {
   }
 
   for (const fx of g.effects) {
-    if (fx.kind !== 'vortex') continue
-    for (let i = 0; i < 24; i++) {
-      const ang = i * 0.7 + fx.t * 9
-      const rr = (i / 24) * fx.r * 0.8
-      const p = toPx(fx.x + Math.cos(ang) * rr, fx.y + Math.sin(ang) * rr)
-      set(p.px, p.pr, i % 2 ? 0xb69cff : 0xe6ecff)
+    if (fx.kind === 'vortex') {
+      for (let i = 0; i < 24; i++) {
+        const ang = i * 0.7 + fx.t * 9
+        const rr = (i / 24) * fx.r * 0.8
+        const p = toPx(fx.x + Math.cos(ang) * rr, fx.y + Math.sin(ang) * rr)
+        set(p.px, p.pr, i % 2 ? 0xb69cff : 0xe6ecff)
+      }
+    } else if (fx.kind === 'bolt') line(fx.x, fx.y, fx.x2 ?? fx.x, fx.y2 ?? fx.y, 0xfff6b0)
+    else if (fx.kind === 'quake') {
+      for (let i = -12; i <= 12; i++) {
+        const p = toPx(fx.x + (i / 12) * fx.r, 0.1)
+        set(p.px, p.pr - ((i + g.frame) % 2), 0x8a7a66)
+      }
+    } else if (fx.kind === 'lift') {
+      for (let i = 0; i < 16; i++) {
+        const p = toPx(fx.x + (((i * 7) % 16) / 8 - 1) * fx.r, ((i * 0.8 + fx.t * 6) % 10) + 0.3)
+        set(p.px, p.pr, 0xb9f6ff)
+      }
+    } else if (fx.kind === 'tornado') {
+      const top = 3.5 + 4 * (fx.power ?? 0.5)
+      for (let i = 0; i < 28; i++) {
+        const y = (i / 28) * top
+        const p = toPx(fx.x + Math.cos(i * 1.3 + fx.t * 14) * (0.25 + (y / top) * fx.r), y)
+        set(p.px, p.pr, i % 2 ? 0xcfd8e6 : 0x8f98a8)
+      }
+    } else if (fx.kind === 'wave') {
+      for (let y = 0; y < fx.r; y += 0.25) {
+        const p = toPx(fx.x - Math.sign(fx.vx ?? 1) * (y / fx.r) * 0.6, y)
+        set(p.px, p.pr, fx.color)
+        set(p.px - Math.sign(fx.vx ?? 1), p.pr, 0x1f6fd0)
+      }
     }
   }
 

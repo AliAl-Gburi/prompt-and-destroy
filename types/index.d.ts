@@ -1,5 +1,50 @@
-/** What a click mid-air does: one per object, and the Forge gives every object one. */
-export type Ability = 'none' | 'explode' | 'split' | 'rocket' | 'grow' | 'dive' | 'boomerang' | 'vortex' | 'shoot'
+/**
+ * What a click mid-air does: a move, each one general law, on the object or
+ * around it. The Forge gives every object one, and may add a second for it
+ * to make when it next strikes something (`Power.then`).
+ */
+export type Ability =
+  | 'none'
+  // On itself.
+  | 'rocket'
+  | 'dive'
+  | 'boomerang'
+  | 'leap'
+  | 'seek'
+  | 'teleport'
+  | 'glide'
+  | 'bounce'
+  | 'ram'
+  | 'heavy'
+  | 'phase'
+  | 'drill'
+  | 'roll'
+  | 'spin'
+  | 'grow'
+  | 'shrink'
+  | 'aura'
+  // Into many.
+  | 'split'
+  | 'swarm'
+  | 'clone'
+  | 'rain'
+  | 'shatter'
+  // Around it.
+  | 'explode'
+  | 'vortex'
+  | 'implode'
+  | 'gust'
+  | 'shockwave'
+  | 'nova'
+  | 'quake'
+  | 'lift'
+  | 'tornado'
+  | 'wave'
+  | 'magnet'
+  | 'lightning'
+  | 'chain'
+  // From it.
+  | 'shoot'
 
 /** A stock look for a round the Forge drew nothing for. */
 export type Ammo = 'bullet' | 'laser' | 'water' | 'fire' | 'spike' | 'ball' | 'note' | 'star' | 'bubble' | 'gas' | 'zap'
@@ -85,10 +130,25 @@ export type Round = {
   trail: string
 }
 
-/** The object's power: its name, and for `shoot`, where its rounds come out, where they go, and what they are. */
+/**
+ * The object's power: its name; how hard, how far and how many it acts, what
+ * it gives off, and the move it makes next; and for `shoot`, where its
+ * rounds come out, where they go, and what they are. Items forged before
+ * there were settings lack them, and get each move's own.
+ */
 export type Power = {
   /** What the power is called on screen, such as "Blowhole Spout". */
   name: string
+  /** How hard its move acts, 0 to 1. */
+  strength?: number
+  /** Meters its move reaches around it, 1 to 8; 0 for the move's own. */
+  reach?: number
+  /** How many copies, bolts or leaps, for moves that make several; 0 for the move's own. */
+  count?: number
+  /** What it gives off where it acts; null for what the object is made of. */
+  gives?: Matter | null
+  /** A second move, made when it (or each piece it became) next strikes something; 'none' for none. */
+  then?: Ability
   /** Where the rounds come out: meters from the bounding box's center, y up. */
   from: [number, number]
   facing: Facing

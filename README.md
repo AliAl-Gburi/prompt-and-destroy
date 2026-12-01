@@ -38,10 +38,29 @@ start a new Claude Code session.
 - **Traits** (always on, up to two): floaty (low gravity), fragile (shatters into shards),
   sticky (glues itself to the first thing it hits), magnetic (pulls what has iron in it,
   steel above all), piercing (punches through wood, glass and bugs).
-- **Ability** (click or press space mid-air, at most one): explode, split into three,
-  rocket, grow to nearly double size, dive straight down, boomerang (whip back fast and
-  flat at the height you click, through a tower you overshot), vortex (a whirlpool that
-  drags blocks in), or shoot what the object fires, sprays or breathes.
+- **Power** (click or press space mid-air, once): one of 36 moves, each a general law.
+  - *On itself*: rocket, dive, boomerang (whip back fast and flat through a tower you
+    overshot), leap, seek (chase the nearest bug it can see), teleport (appear over the
+    nearest bug and drop on it), glide, bounce (ricochet off everything), ram (many
+    times heavier, charging), heavy (crushing), phase (pass through walls, then turn solid
+    inside them), drill (bore through anything, steel too), roll, spin (grind away what
+    it touches), grow, shrink (a small, dense slug), aura (burn, freeze, shock or eat
+    away all within reach for a while).
+  - *Into many*: split, swarm (a spray of small copies), clone (full-size copies beside
+    it), rain (copies falling on the bugs from the sky), shatter (shards that cut).
+  - *Around it*: explode, vortex, implode (pull everything to a point, then fling it
+    out), gust, shockwave, nova (release what it gives off over all near), quake (the
+    ground sways until towers topple), lift (everything floats up, then crashes down),
+    tornado and wave (sweep along the ground), magnet (yank steel), lightning (bolts from
+    the sky strike the first thing over the bugs), chain (a bolt leaping bug to bug).
+  - *From it*: shoot what the object fires, sprays or breathes.
+
+  The Forge sets how hard it acts, how far it reaches, how many it makes, what it gives off
+  (fire, frost, water, electricity, acid, or what the object is made of), and sometimes a
+  second move for when it, or each piece it became, next strikes something: a cluster bomb
+  splits and each piece explodes; a wrecking ball turns heavy and quakes as it lands. So
+  every object gets its own power out of the hundreds these make. A bomb, a burst and a
+  shattering thing go off by themselves when they hit; the rest wait for your click.
 - **Matter**: what it is made of and carries, on twelve scales: heat (freezing to burning),
   how readily it burns, explodes and melts, how wet it is, the live electricity it carries,
   how well it conducts, how corrosive it is, how readily corrosion eats it, how hard it
@@ -70,7 +89,10 @@ and heat, and magnets pull it).
   is left charred: blackened, weaker, and with nothing left to catch fire again.
 - What conducts electricity carries heat too: steel heated at one end glows, burns what
   touches it, and hisses when water hits it.
-- What explodes goes off a moment after it is lit, or at once when shocked. Its blast is hot.
+- What explodes goes off a moment after it is lit, or at once when shocked. Its blast is hot,
+  and as big as how violently it goes off and how much of it there is, and far harder the
+  bigger: a firecracker scratches a wall, dynamite breaks stone, a big bomb steel, and the
+  most violent things there are bring most of a level down.
 - Cold puts fire out and freezes things, wet ones fastest. What is frozen is brittle and
   breaks at a fraction of the knock.
 - Water puts fire out, soaks in (soaked things won't light), and carries electricity.

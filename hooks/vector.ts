@@ -212,6 +212,10 @@ const PAINTS: Record<string, string> = {
   'pd-leather': linear('pd-leather', stop(0, '#8a5d36') + stop(1, '#4a2d16'), SLANT),
   'pd-cloud': radial('pd-cloud', stop(0, '#cdd8ff', 0.16) + stop(0.55, '#b9c6f5', 0.08) + stop(1, '#b9c6f5', 0)),
   'pd-meteor': linear('pd-meteor', stop(0, '#ffffff') + stop(1, '#c8d4ff', 0), ''),
+  // A column lifting things, brightest at its foot; a twister's funnel, lit on its left; a wave, pale at its crest.
+  'pd-lift': linear('pd-lift', stop(0, '#b9f6ff', 0) + stop(0.6, '#b9f6ff', 0.16) + stop(1, '#e8fdff', 0.5), DOWN),
+  'pd-funnel': linear('pd-funnel', stop(0, '#eef2f8', 0.75) + stop(0.5, '#b8c2d2', 0.55) + stop(1, '#7d8798', 0.7), ''),
+  'pd-water': linear('pd-water', stop(0, '#d8f4ff') + stop(0.25, '#6fd0ff') + stop(1, '#1f6fd0'), DOWN),
 }
 
 /**
@@ -899,7 +903,7 @@ function shotLook(spec: ShotSpec | null, info: ShapeInfo, color: number, scale: 
 // look defined once per picture for every body showing it to use.
 
 /** The letters of `elementCode`, in the order they are drawn, bottom up. */
-const ELEMENTS = 'chwiafzx'
+const ELEMENTS = 'gchwiafzx'
 
 /**
  * A tongue of fire: its light round it, breathing over `glow` seconds; its
@@ -1020,6 +1024,9 @@ function elementLayer(b: Body, letter: string): { turned: string; near: string }
       return { turned: overShape(b, '#fff36b', 0.25), near: use('pd-zap', `scale(${n(((reach + 0.15) * S) / 50)})`) }
     case 'a':
       return { turned: overShape(b, '#8cff3a', 0.3), near: use('pd-bubbles', `scale(${n((Math.min(b.r, 1.2) * S) / 50)})`) }
+    case 'g':
+      // Ghostly: washed pale and see-through, its outline shimmering.
+      return { turned: `<g>${overShape(b, '#d8f1ff', 0.6, '#ffffff')}<animate attributeName="opacity" values="0.7;1;0.7" dur="0.3s" repeatCount="indefinite"/></g>`, near: '' }
     default:
       return { turned: '', near: '' }
   }
@@ -1516,11 +1523,11 @@ function frame(g: Game, detail: Detail): string {
       parts.push(
         `<circle cx="${n(sx(fx.x))}" cy="${n(sy(fx.y))}" r="${n(fx.r * S * (0.25 + 0.75 * life))}" fill="none" stroke="${hexColor(fx.color)}" stroke-width="${n(2 + 7 * (1 - life))}" opacity="${n(1 - life)}"/>`,
       )
-    } else {
+    } else if (fx.kind === 'vortex') {
       const fade = 1 - life
       parts.push(`<g opacity="${n(fade)}">${vortexArms(fx, fx.t * 7)}</g>`)
       parts.push(`<circle cx="${n(sx(fx.x))}" cy="${n(sy(fx.y))}" r="${n(14 + 6 * fade)}" fill="#05060f" opacity="${n(0.75 * fade)}"/>`)
-    }
+    } else parts.push(lastingNow(fx))
   }
 
   const rounds = roundDefs(g.pellets.map(p => p.round))
@@ -1540,6 +1547,111 @@ function svgDoc(body: string, fill = false): string {
   const size = fill ? 'width="100%" height="100%"' : `width="${VIEW_W}" height="${VIEW_H}"`
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" ${size} font-family="${FONT}">${body}</svg>`
+}
+
+/** A bolt of lightning from x, y to x2, y2: jagged the same way each time it is drawn, a glow round a white-hot core. */
+function boltLook(fx: Effect): string {
+  const x0 = sx(fx.x)
+  const y0 = sy(fx.y)
+  const x1 = sx(fx.x2 ?? fx.x)
+  const y1 = sy(fx.y2 ?? fx.y)
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1
+  const ax = -(y1 - y0) / len
+  const ay = (x1 - x0) / len
+  const steps = Math.max(3, Math.round(len / 30))
+  const seed = Math.round(fx.x * 97 + fx.y * 31)
+  let d = `M${n(x0)} ${n(y0)}`
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps
+    const jag = (hash(seed + i) - 0.5) * 34
+    d += `L${n(x0 + (x1 - x0) * t + ax * jag)} ${n(y0 + (y1 - y0) * t + ay * jag)}`
+  }
+  d += `L${n(x1)} ${n(y1)}`
+
+  return (
+    `<path d="${d}" stroke="${hexColor(fx.color)}" stroke-width="10" stroke-linejoin="round" stroke-linecap="round" fill="none" opacity="0.4"/>` +
+    `<path d="${d}" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none"/>` +
+    `<circle cx="${n(x1)}" cy="${n(y1)}" r="22" fill="url(#pg-fff6b0)"/>`
+  )
+}
+
+/** The ground quaking: a crack zigzagging along it either side, deepest in the middle, and dust over it. */
+function quakeLook(fx: Effect): string {
+  const y = sy(0)
+  let d = ''
+  for (let i = 0; i <= 14; i++) {
+    const x = fx.x - fx.r + (i / 14) * fx.r * 2
+    const deep = 1 - Math.abs(x - fx.x) / fx.r
+    d += `${i ? 'L' : 'M'}${n(sx(x))} ${n(y + 2 + (i % 2 ? 7 : 1) * deep)}`
+  }
+
+  return (
+    `<ellipse cx="${n(sx(fx.x))}" cy="${n(y - 6)}" rx="${n(fx.r * S)}" ry="16" fill="url(#ps-8a7a66)" opacity="0.5"/>` +
+    `<path d="${d}" stroke="#1b1008" stroke-width="3.5" stroke-linejoin="round" fill="none"/>`
+  )
+}
+
+/** A column of light lifting what is in it, from the ground to the sky, rings of it rising. */
+function liftLook(fx: Effect, rising: boolean): string {
+  const x = sx(fx.x - fx.r)
+  const w = fx.r * 2 * S
+  const top = sy(WORLD_H)
+  const foot = sy(0)
+  let rings = ''
+  for (const k of [0, 0.33, 0.66]) {
+    const cy = foot - (foot - top) * (0.15 + 0.6 * k)
+    const ring = (y: number) => `<ellipse cx="${n(x + w / 2)}" cy="${n(y)}" rx="${n(w * 0.42)}" ry="${n(w * 0.09)}" fill="none" stroke="#e8fdff" stroke-width="2.5" opacity="0.55"`
+    rings += rising
+      ? `${ring(foot)}><animate attributeName="cy" values="${n(foot)};${n(top + 40)}" dur="1.2s" begin="${-k * 1.2}s" repeatCount="indefinite"/></ellipse>`
+      : `${ring(cy)}/>`
+  }
+
+  return `<rect x="${n(x)}" y="${n(top)}" width="${n(w)}" height="${n(foot - top)}" fill="url(#pd-lift)"/>${rings}`
+}
+
+/** A twister in its own frame, its foot at 0, 0: a funnel widening up into the sky, banded, the bands whirling. */
+function twisterLook(fx: Effect, whirling: boolean): string {
+  const H = (3.5 + 4 * (fx.power ?? 0.5)) * S
+  const foot = 0.25 * S
+  const mouth = (fx.r + 0.6) * S
+  let out = `<path d="M${n(-foot)} 0L${n(-mouth)} ${n(-H)}Q0 ${n(-H - 24)} ${n(mouth)} ${n(-H)}L${n(foot)} 0Z" fill="url(#pd-funnel)"/>`
+  for (let i = 1; i <= 5; i++) {
+    const k = i / 6
+    const rx = foot + (mouth - foot) * k
+    const spin = whirling ? `<animate attributeName="stroke-dashoffset" values="0;${n(rx * 2)}" dur="${0.3 + 0.06 * i}s" repeatCount="indefinite"/>` : ''
+    out += `<ellipse cy="${n(-H * k)}" rx="${n(rx)}" ry="${n(rx * 0.22)}" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-dasharray="${n(rx * 0.7)} ${n(rx * 0.5)}" opacity="0.6">${spin}</ellipse>`
+  }
+
+  return out
+}
+
+/** A wave in its own frame, its front at 0, 0 on the ground, rolling right: a body of water curling over at its crest, foaming. */
+function waveLook(fx: Effect): string {
+  const h = fx.r * S
+  const m = S
+  const fill = fx.gives && fx.gives.wet < 0.3 ? hexColor(fx.color) : 'url(#pd-water)'
+  const body = `M${n(-2.6 * m)} 0L${n(-2.6 * m)} ${n(-0.3 * h)}Q${n(-1.4 * m)} ${n(-0.85 * h)} ${n(-0.35 * m)} ${n(-h)}Q${n(0.3 * m)} ${n(-1.04 * h)} ${n(0.45 * m)} ${n(-0.72 * h)}Q${n(0.12 * m)} ${n(-0.8 * h)} ${n(0.02 * m)} ${n(-0.55 * h)}L${n(0.2 * m)} 0Z`
+  const crest = `M${n(-1.6 * m)} ${n(-0.72 * h)}Q${n(-0.9 * m)} ${n(-0.98 * h)} ${n(-0.35 * m)} ${n(-h)}Q${n(0.3 * m)} ${n(-1.04 * h)} ${n(0.45 * m)} ${n(-0.72 * h)}`
+
+  return (
+    `<path d="${body}" fill="${fill}" stroke="#0c3d80" stroke-width="2" stroke-linejoin="round" opacity="0.9"/>` +
+    `<path d="${crest}" stroke="#ffffff" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.85"/>`
+  )
+}
+
+/** A lightning bolt, the ground quaking, a lifting column, a twister or a wave, as it is `t` seconds in, for a still frame. */
+function lastingNow(fx: Effect): string {
+  const k = Math.min(1, fx.t / fx.life)
+  const fadeIn = Math.min(1, fx.t / 0.12)
+  const fadeOut = Math.min(1, (fx.life - fx.t) / 0.25)
+  const ground = (look: string, flip = false) => `<g transform="translate(${n(sx(fx.x))} ${n(sy(0))})${flip ? ' scale(-1 1)' : ''}" opacity="${n(fadeIn * fadeOut)}">${look}</g>`
+  if (fx.kind === 'bolt') return `<g opacity="${n(1 - k)}">${boltLook(fx)}</g>`
+  if (fx.kind === 'quake') return `<g opacity="${n(1 - k * k)}">${quakeLook(fx)}</g>`
+  if (fx.kind === 'lift') return `<g opacity="${n(fadeIn * fadeOut)}">${liftLook(fx, false)}</g>`
+  if (fx.kind === 'tornado') return ground(twisterLook(fx, false))
+  if (fx.kind === 'wave') return ground(waveLook(fx), (fx.vx ?? 1) < 0)
+
+  return ''
 }
 
 /** Three spiral arms of a vortex, turned by `turn` radians (the dark eye drawn apart). */
@@ -2369,6 +2481,24 @@ function effectMarkup(born: number, fx: Effect): string {
       `<animate attributeName="stroke-width" values="${n(2 + 7 * (1 - done))};2" begin="${begin}" dur="${dur}" fill="freeze"/></circle>`
     )
   }
+  // Shown from its tick, fading in and out as `values` and `keyTimes` say.
+  const seen = (values: string, keyTimes: string, look: string) =>
+    `<g opacity="0"><animate attributeName="opacity" values="${values}" keyTimes="${keyTimes}" begin="${begin}" dur="${dur}" fill="freeze"/>${look}</g>`
+  if (fx.kind === 'bolt') return seen('1;0.35;1;0', '0;0.25;0.45;1', boltLook(fx))
+  if (fx.kind === 'quake') return seen('1;1;0', '0;0.6;1', quakeLook(fx))
+  if (fx.kind === 'lift') return seen('0;1;1;0', '0;0.12;0.8;1', liftLook(fx, true))
+  if (fx.kind === 'tornado' || fx.kind === 'wave') {
+    // Sweeping along the ground at its speed for what is left of it.
+    const x1 = sx(fx.x + (fx.vx ?? 0) * left)
+    const look = fx.kind === 'tornado' ? twisterLook(fx, true) : `<g${(fx.vx ?? 1) < 0 ? ' transform="scale(-1 1)"' : ''}>${waveLook(fx)}</g>`
+
+    return (
+      `<g transform="translate(${cx} ${n(sy(0))})"><animateTransform attributeName="transform" type="translate" values="${cx} ${n(sy(0))};${n(x1)} ${n(sy(0))}" begin="${begin}" dur="${dur}" fill="freeze"/>` +
+      seen('0;1;1;0', '0;0.1;0.85;1', look) +
+      '</g>'
+    )
+  }
+  if (fx.kind !== 'vortex') return ''
 
   return (
     `<g opacity="0"><animate attributeName="opacity" values="1;1;0" keyTimes="0;${n(Math.max(0, Math.min(0.9, (0.6 - done) / (1 - done))))};1" begin="${begin}" dur="${dur}" fill="freeze"/>` +
@@ -2377,13 +2507,27 @@ function effectMarkup(born: number, fx: Effect): string {
   )
 }
 
-/** The world shaken for a moment at each blast, harder the bigger it is (the bar over it stays still). */
+/**
+ * The world shaken at each blast, harder and longer the bigger it is, and
+ * all the while the ground quakes, dying away (the bar over it stays still).
+ */
 function shakes(rec: Recording): string {
   let out = ''
   for (const e of rec.effects) {
+    if (e.fx.kind === 'quake' && e.fx.t < 0.1) {
+      const a = 2.5 + 5 * (e.fx.power ?? 0.5)
+      const left = e.fx.life - e.fx.t
+      const steps = Math.max(4, Math.round(left / 0.07))
+      const values: string[] = []
+      for (let i = 0; i < steps; i++) {
+        const k = a * (1 - i / steps)
+        values.push(`${n((i % 2 ? -1 : 1) * k)} ${n(((i % 3) - 1) * k * 0.4)}`)
+      }
+      out += `<animateTransform attributeName="transform" type="translate" values="${values.join(';')};0 0" begin="${at(e.born)}" dur="${n(left)}s"/>`
+    }
     if (e.fx.kind !== 'blast' || e.fx.t > 0 || e.fx.r < 1) continue
-    const a = Math.min(9, 2 + 2 * e.fx.r)
-    out += `<animateTransform attributeName="transform" type="translate" values="0 0;${n(-a)} ${n(a * 0.5)};${n(a * 0.8)} ${n(-a * 0.6)};${n(-a * 0.5)} ${n(a * 0.3)};0 0" begin="${at(e.born)}" dur="0.3s"/>`
+    const a = Math.min(16, 2 + 1.6 * e.fx.r)
+    out += `<animateTransform attributeName="transform" type="translate" values="0 0;${n(-a)} ${n(a * 0.5)};${n(a * 0.8)} ${n(-a * 0.6)};${n(-a * 0.5)} ${n(a * 0.3)};0 0" begin="${at(e.born)}" dur="${n(0.3 + 0.03 * e.fx.r)}s"/>`
   }
 
   return out

@@ -334,7 +334,7 @@ test('unknown powers are dropped and every number is clamped', async () => {
     bounce: 5,
     color: 'red',
     shape: 'blob',
-    ability: 'teleport',
+    ability: 'sing',
     traits: ['floaty', 'sparkly', 'floaty', 'Sticky', 'piercing'],
     quip: 'x'.repeat(100),
   })
@@ -513,4 +513,39 @@ test('an object drawn inside its JSON still finds its round drawn after it', () 
   const item = parseItem(`${JSON.stringify(fields)}\n${round}`, 'a thing', 'r1')!
   expect(item.art).toContain('#ff0000')
   expect(item.power.round.art).toContain('circle')
+})
+
+test('a power is set out as hard, as far and as many as the model says, clamped, with what it gives off and its next move', async () => {
+  const set = forged({
+    ...PIANO,
+    ability: 'split',
+    power: { name: 'Cluster Pop', strength: 1.7, reach: 30, count: 4.6, gives: { heat: 2, wet: '0.5', glitter: 1 }, then: 'Explode' },
+  })
+  expect(set.ability).toBe('split')
+  expect(set.power).toMatchObject({ name: 'Cluster Pop', strength: 1, reach: 8, count: 5, then: 'explode' })
+  expect(set.power.gives).toEqual({ ...NO_MATTER, heat: 1, wet: 0.5 })
+  // Said nothing, or nonsense: middling strength, each move's own reach and count, what it is, nothing next.
+  const plain = forged({ ...PIANO, ability: 'quake', power: { name: 'Stomp', strength: 'lots', reach: -2, then: 'dance', gives: 'fire' } })
+  expect(plain.power).toMatchObject({ strength: 0.5, reach: 0, count: 0, gives: null, then: 'none' })
+  // A reach too short to tell is a meter.
+  expect(forged({ ...PIANO, ability: 'nova', power: { reach: 0.2 } }).power.reach).toBe(1)
+  // The improvised item sets nothing out either.
+  expect(fallbackItem('a rock', 'r').power).toMatchObject({ strength: 0.5, reach: 0, count: 0, gives: null, then: 'none' })
+})
+
+test('every move the model names is read, forgiving case; the Forge improvises them from the words too', async () => {
+  for (const move of ['Teleport', 'QUAKE', ' tornado ', 'chain', 'shatter', 'implode']) {
+    expect(forged({ ...PIANO, ability: move }).ability).toBe(move.trim().toLowerCase())
+  }
+  expect(fallbackItem('a tornado', 't1').ability).toBe('tornado')
+  expect(fallbackItem('a tesla coil', 't2').ability).toBe('chain')
+  expect(fallbackItem('a thunderstorm', 't3').ability).toBe('lightning')
+  expect(fallbackItem('a stink bomb', 't4').ability).toBe('nova')
+  expect(fallbackItem('an elephant', 't5').ability).toBe('quake')
+  expect(fallbackItem('a ghost', 't6').ability).toBe('phase')
+  expect(fallbackItem('a power drill', 't7').ability).toBe('drill')
+  expect(fallbackItem('a swarm of bees', 't8').ability).toBe('swarm')
+  expect(fallbackItem('a leaf blower', 't9').ability).toBe('gust')
+  expect(fallbackItem('a tsunami', 't10').ability).toBe('wave')
+  expect(fallbackItem('a stink bomb', 't4').power.name).toBe('Burst')
 })
