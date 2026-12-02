@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { INERT, felt, fire, matterOf, newGame, settleNow, tick, type Body, type Game, type Matter, type Pellet, type Round, type ShotSpec } from '../hooks/engine'
 import { fly } from '../hooks/replay'
-import { animation, vector } from '../hooks/vector'
+import { animation, postedLength, vector } from '../hooks/vector'
 
 // What the levels are built of, and how hard, keen or iron-bearing what is
 // flung at them is: the same twelve numbers for both, and laws that read
@@ -284,5 +284,5 @@ test('a flight shows a block glow, and pits come in from the tick acid reached t
   expect(track.eaten[0]).toBeGreaterThan(0)
   expect(svg).toContain('stroke="#b45f22"')
   expect(svg).toContain('stroke="#ffb03a"')
-  expect(svg.length).toBeLessThan(100_000)
+  expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
 })

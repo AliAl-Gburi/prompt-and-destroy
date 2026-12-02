@@ -17,7 +17,7 @@ import {
   type ShotSpec,
 } from '../hooks/engine'
 import { fly } from '../hooks/replay'
-import { animation, backdrop, useClock, vector, type Recording } from '../hooks/vector'
+import { animation, backdrop, postedLength, useClock, vector, type Recording } from '../hooks/vector'
 
 const ROUND: Round = {
   art: '',
@@ -253,7 +253,7 @@ test('a busy flight keeps every key it needs and only those, within what a post 
   trigger(g)
   const rec = fly(g).rec
   const svg = animation(rec)
-  expect(svg.length).toBeLessThan(92_000)
+  expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
   // Bodies are keyed tick by tick where they curve, and not where they glide.
   expect(keysValid(svg)).toBeGreaterThan(10)
   wellFormed(svg)

@@ -23,7 +23,7 @@ import {
 } from '../hooks/engine'
 import { ABILITIES, FORGE_SYSTEM } from '../hooks/forge'
 import { fly } from '../hooks/replay'
-import { animation } from '../hooks/vector'
+import { animation, postedLength, vector } from '../hooks/vector'
 
 /** A plain box of a thing with `move` for its power, as the Forge might make one. */
 function thing(move: Ability, power: Partial<Power> = {}, extra: Partial<ShotSpec> = {}): ShotSpec {
@@ -399,7 +399,7 @@ test('every move is drawn as a flight within what a post carries, well formed', 
     seeded(() => {
       const g = thrown(11, thing(m, { count: 12 }, { matter: matterOf({ heat: 1, explodes: 0.9, electric: 1, hard: 0.5 }) }), 14)
       const svg = animation(fly(g).rec)
-      expect(svg.length).toBeLessThanOrEqual(100_000)
+      expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
       for (const tag of svg.match(/<[a-zA-Z][^>]*>/g) ?? []) {
         const names = [...tag.matchAll(/\s([a-zA-Z:-]+)=/g)].map(x => x[1])
         expect(new Set(names).size).toBe(names.length)
@@ -408,4 +408,38 @@ test('every move is drawn as a flight within what a post carries, well formed', 
       expect(opens).toBe((svg.match(/<\/[a-zA-Z]+>/g) ?? []).length)
     })
   }
+})
+
+test('the busiest flights and frames fit in a post as the desktop counts it, quotes and all', { timeoutMs: 120_000 }, () => {
+  // The desktop refuses a post whose JSON is over 100,000 characters. A cloud of the most violent
+  // bombs, each of which goes off where it lands, burning, shocking and eating all it reaches, on
+  // the levels with the most standing in them.
+  const worst = matterOf({ heat: 1, burns: 1, explodes: 1, electric: 0.6, acid: 0.4, hard: 0.6 })
+  let biggest = 0
+  for (const level of [11, 23]) {
+    for (const move of ['swarm', 'rain', 'split', 'shatter', 'wave'] as Ability[]) {
+      for (const [aim, click] of [[{ x: 1.9, y: 1.2 }, 6], [{ x: 1.6, y: 1.5 }, 18]] as const) {
+        seeded(() => {
+          const g = newGame(level, 0)
+          settleNow(g)
+          g.loaded = thing(move, { count: 12, strength: 1, then: 'explode' }, { width: 0.5, height: 1.2, matter: worst })
+          g.phase = 'aiming'
+          g.aim = aim
+          expect(fire(g)).toBe(true)
+          for (let i = 0; i < click; i++) tick(g)
+          trigger(g)
+          for (let i = 0; i < 6; i++) tick(g)
+          const still = vector(g).svg
+          const flight = animation(fly(g).rec)
+          for (const [svg, anim] of [[still, false], [flight, true]] as const) {
+            const post = JSON.stringify({ type: 'frame', seq: 99, anim, svg, alt: 'The shot in flight.', results: [] })
+            biggest = Math.max(biggest, post.length)
+            expect(post.length).toBeLessThanOrEqual(100_000)
+          }
+        }, level * 31 + click)
+      }
+    }
+  }
+  // Some came near enough to the limit to need the plainer drawing.
+  expect(biggest).toBeGreaterThan(90_000)
 })

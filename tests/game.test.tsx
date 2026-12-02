@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { forgeEmblem } from '../hooks/vector'
+import { forgeEmblem, postedLength } from '../hooks/vector'
 
 const PANE = {
   plugin: 'prompt-and-destroy',
@@ -155,7 +155,7 @@ test('on the desktop the game is an SVG picture under an invisible Client', asyn
   expect(layers.length).toBe(3)
   expect(String(layers[1]!.props.source)).toBe(held)
   expect((await ui.find({ type: 'Box', key: 'still' }))?.type).toBe('Box')
-  expect(anim.length).toBeLessThan(100_000)
+  expect(postedLength(anim)).toBeLessThanOrEqual(98_000)
 
   // When it has played out, the still frame of where everything came to rest
   // goes under it, the flight left just as it was until that has loaded.

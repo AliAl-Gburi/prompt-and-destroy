@@ -100,8 +100,7 @@ export function useView(v: View): void {
   scenery = ''
   emptyBand = ''
 }
-/** A frame past this many characters drops detail (a Client post holds 100,000). */
-const BUDGET = 90_000
+
 
 /**
  * A desktop cell in pixels, measured from a screenshot of a ruler drawn in
@@ -679,8 +678,8 @@ function blockMarks(b: Body, cracked: number, eaten: number): string {
   return eatenMarks(b).slice(0, eaten).join('') + damageMarks(b).slice(0, cracked).join('')
 }
 
-function drawBlock(b: Body): string {
-  return `<g transform="${place(b.x, b.y, b.a)}">${blockLook(b, blockMarks(b, crackLevel(b), eatenLevel(b)))}${atWork(b)}`
+function drawBlock(b: Body, lite = false): string {
+  return `<g transform="${place(b.x, b.y, b.a)}">${blockLook(b, blockMarks(b, crackLevel(b), eatenLevel(b)), lite)}${atWork(b)}`
 }
 
 /**
@@ -695,13 +694,23 @@ function atWork(b: Body): string {
   return `${l.turned}</g>${l.near ? `<g transform="translate(${n(sx(b.x))} ${n(sy(b.y))})">${l.near}</g>` : ''}`
 }
 
+/** Each material's paint and edge. */
+const BLOCK_PAINT: Record<string, [string, string]> = {
+  wood: ['pd-wood', '#3a2412'],
+  stone: ['pd-stone', '#2c3036'],
+  concrete: ['pd-concrete', '#4a463f'],
+  metal: ['pd-metal', '#232b35'],
+  glass: ['pd-glass', '#1f5a78'],
+}
+
 /**
  * A block in its own frame (pixels, y down), with `marks` (its damage) drawn
  * over it: its material's paint, lit from the upper left, the grain or
  * courses or rivets of it, and its edges caught by the light, lit along its
- * top and left and shaded along its foot and right.
+ * top and left and shaded along its foot and right. `lite`: its paint, edge
+ * and bevel only, for a picture with much to draw in little room.
  */
-function blockLook(b: Body, marks: string): string {
+function blockLook(b: Body, marks: string, lite = false): string {
   const w = b.hw * 2 * S
   const h = b.hh * 2 * S
   const x0 = -w / 2
@@ -710,6 +719,11 @@ function blockLook(b: Body, marks: string): string {
     `<rect x="${n(x0)}" y="${n(y0)}" width="${n(w)}" height="${n(h)}" rx="3" fill="${fill}" stroke="${edge}" stroke-width="2.6"/>`
   const bevel = (paint = 'pd-bevel') =>
     w > 7 && h > 7 ? `<rect x="${n(x0 + 2.1)}" y="${n(y0 + 2.1)}" width="${n(w - 4.2)}" height="${n(h - 4.2)}" rx="1.5" fill="none" stroke="url(#${paint})" stroke-width="1.7"/>` : ''
+  if (lite) {
+    const [paint, edge] = BLOCK_PAINT[b.mat] ?? BLOCK_PAINT.glass!
+
+    return rect(`url(#${paint})`, edge) + (b.mat === 'glass' ? '' : bevel(b.mat === 'metal' ? 'pd-sheen' : 'pd-bevel')) + marks
+  }
   const long = w >= h
   let body = ''
   if (b.mat === 'wood') {
@@ -1360,7 +1374,7 @@ function drawPath(g: Game): string {
  * it is now over `glide` ms, so frames a pane draws ten times a second move
  * it smoothly.
  */
-type Detail = { art: number; particles: boolean; arc: boolean; from: { x: number; y: number } | null; glide: number }
+type Detail = { art: number; particles: boolean; arc: boolean; from: { x: number; y: number } | null; glide: number; lite?: boolean }
 
 /** The band across an empty launcher, drawn once a view. */
 let emptyBand = ''
@@ -1456,7 +1470,7 @@ function frame(g: Game, detail: Detail): string {
   parts.push(shadows, drawPath(g))
   for (const b of g.bodies) {
     if (b.kind === 'ground') continue
-    if (b.kind === 'block') parts.push(drawBlock(b))
+    if (b.kind === 'block') parts.push(drawBlock(b, detail.lite))
     else if (b.kind === 'bug') parts.push(bugShadow(b), g.phase === 'lost' ? hopping(b, drawBug(b, look)) : drawBug(b, look))
     else {
       const art = artLeft > 0 && !!b.spec?.art
@@ -1723,10 +1737,11 @@ export function vector(
   glide = 100,
 ): { svg: string; alt: string } {
   useView(v)
-  // Each shot's art costs its length again; past the budget, fewer carry it.
+  // Each shot's art costs its length again; past what a post holds, fewer carry it, then blocks are drawn plainer.
   let svg = frame(g, { art: 8, particles: true, arc, from, glide })
-  if (svg.length > BUDGET) svg = frame(g, { art: 2, particles: true, arc, from, glide })
-  if (svg.length > BUDGET) svg = frame(g, { art: 0, particles: false, arc, from, glide })
+  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 2, particles: true, arc, from, glide })
+  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 0, particles: false, arc, from, glide })
+  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 0, particles: false, arc, from, glide, lite: true })
   const st = statusLine(g, false)
 
   return {
@@ -2016,10 +2031,32 @@ export type Recording = {
  * for keys, each drawn within `tol` pixels of where it was; at most so many
  * particles, Forge drawings and rounds.
  */
-type AnimDetail = { stride: number; tol: number; sparks: number; art: number; pellets: number }
+type AnimDetail = {
+  stride: number
+  tol: number
+  sparks: number
+  art: number
+  pellets: number
+  /** Blocks and blasts drawn plainer, and what is at work on a body only the first times it comes. */
+  lite?: boolean
+  /** What is at work on bodies (fire, frost and the rest) not drawn at all. */
+  plain?: boolean
+  /** Effects drawn at all. */
+  effects?: boolean
+}
 
-/** An animation past this many characters draws with less detail (a post holds 100,000). */
-const ANIM_BUDGET = 92_000
+/**
+ * Characters a picture may take in a Client post. The desktop refuses a post
+ * whose JSON is over 100,000 characters, and a picture's JSON is longer than
+ * the picture by every quote in it, escaped; the rest of the post (its kind,
+ * number, words and results) has the remainder.
+ */
+const POST_ROOM = 98_000
+
+/** How long `svg` is in a post: as JSON, its quotes and backslashes escaped. */
+export function postedLength(svg: string): number {
+  return JSON.stringify(svg).length
+}
 
 const TICK_S = TICK_MS / 1000
 /** Milliseconds of its first tick an animation starts past: its clock begins that far in. */
@@ -2282,13 +2319,11 @@ function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean
   let look = ''
   let near = ''
   if (b.kind === 'block') {
-    // Each stage of its damage from the tick it reached it: pits under cracks.
+    // Each stage of its damage from the tick it reached it: pits under cracks. Drawn plainer, none.
     const pits = eatenMarks(b)
     const dents = damageMarks(b)
-    look = blockLook(
-      b,
-      tr.eaten.map((t, k) => (t < 0 ? '' : during(t, -1, pits[k]!))).join('') + tr.cracked.map((t, k) => (t < 0 ? '' : during(t, -1, dents[k]!))).join(''),
-    )
+    const marks = detail.lite ? '' : tr.eaten.map((t, k) => (t < 0 ? '' : during(t, -1, pits[k]!))).join('') + tr.cracked.map((t, k) => (t < 0 ? '' : during(t, -1, dents[k]!))).join('')
+    look = blockLook(b, marks, detail.lite)
   } else if (b.kind === 'bug') {
     look = bugLook({ ...b, x: p[0]!, y: p[1]!, a: p[2]! }, rec.look)
     near += BUG_SHADOW
@@ -2329,12 +2364,12 @@ function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean
     }
   }
 
-  // Fire, frost, water, acid and shocks as they came and went.
-  for (const ch of ELEMENTS) {
+  // Fire, frost, water, acid and shocks as they came and went; drawn plainer, only the first two times each.
+  for (const ch of detail.plain ? '' : ELEMENTS) {
     const on = spans(tr.states, ch)
     if (on.length === 0) continue
     const l = elementLayer(b, ch)
-    for (const s of on.slice(0, MAX_SPANS)) {
+    for (const s of on.slice(0, detail.lite ? 2 : MAX_SPANS)) {
       const from = tr.born + s.from
       const until = s.until < 0 ? -1 : tr.born + s.until
       if (l.turned) look += during(from, until, l.turned)
@@ -2429,8 +2464,12 @@ function sparkMarkup(s0: Spark): string {
   return `<g>${move}${look}</g>`
 }
 
-/** A ring or a vortex from the tick it appeared, as far through its life as it already was. */
-function effectMarkup(born: number, fx: Effect): string {
+/**
+ * An effect from the tick it appeared, as far through its life as it already
+ * was. `lite`: a blast as a fireball and its shock ring alone, for a flight
+ * with much to draw in little room.
+ */
+function effectMarkup(born: number, fx: Effect, lite = false): string {
   const left = fx.life - fx.t
   if (left <= 0) return ''
   const begin = at(born)
@@ -2438,6 +2477,18 @@ function effectMarkup(born: number, fx: Effect): string {
   const done = fx.t / fx.life
   const cx = n(sx(fx.x))
   const cy = n(sy(fx.y))
+  if (fx.kind === 'blast' && lite) {
+    const R = fx.r * S
+
+    return (
+      `<g transform="translate(${cx} ${cy})"><circle r="${n(R * 0.4 * BALL)}" fill="url(#pd-fireball)" opacity="0">` +
+      `<animate attributeName="r" values="${n(R * 0.4 * BALL)};${n(R * 0.75 * BALL)}" begin="${begin}" dur="${dur}" fill="freeze"/>` +
+      `<animate attributeName="opacity" values="1;0.8;0" keyTimes="0;0.35;1" begin="${begin}" dur="${dur}" fill="freeze"/></circle>` +
+      `<circle r="${n(R * 0.4)}" fill="none" stroke="#fff1a8" stroke-width="5" opacity="0">` +
+      `<animate attributeName="r" values="${n(R * 0.4)};${n(R * 1.35)}" begin="${begin}" dur="0.32s" fill="freeze"/>` +
+      `<animate attributeName="opacity" values="0.8;0" begin="${begin}" dur="0.32s" fill="freeze"/></circle></g>`
+    )
+  }
   if (fx.kind === 'blast') {
     const R = fx.r * S
     const grow = (r0: number, r1: number) => `<animate attributeName="r" values="${n(r0)};${n(r1)}" begin="${begin}" dur="${dur}" fill="freeze"/>`
@@ -2550,7 +2601,7 @@ function animate(rec: Recording, detail: AnimDetail): string {
     `<g>${shakes(rec)}`,
     drawScenery(),
     drawEmptyBand(),
-    elementDefs(rec.tracks.flatMap(t => t.states)),
+    elementDefs(detail.plain ? [] : rec.tracks.flatMap(t => t.states)),
     bugDefs(rec.tracks.some(t => t.body.kind === 'bug')),
     rec.tracks.map(trackShadow).join(''),
     pathMarkup(rec),
@@ -2568,7 +2619,7 @@ function animate(rec: Recording, detail: AnimDetail): string {
     parts.push(rounds.defs)
     for (let i = 0; i < rec.pellets.length; i += share) parts.push(pelletMarkup(rec.pellets[Math.floor(i)]!, detail.stride, detail.tol, rounds.ids))
   }
-  for (const e of rec.effects) parts.push(effectMarkup(e.born, e.fx))
+  if (detail.effects !== false) for (const e of rec.effects) parts.push(effectMarkup(e.born, e.fx, detail.lite))
   // Past the budget, an even share of the sparks.
   const step = rec.sparks.length > detail.sparks ? rec.sparks.length / Math.max(1, detail.sparks) : 1
   if (detail.sparks > 0) for (let i = 0; i < rec.sparks.length; i += step) parts.push(sparkMarkup(rec.sparks[Math.floor(i)]!))
@@ -2589,6 +2640,10 @@ export function animation(rec: Recording, v: View = BASE_VIEW, from = 0): string
   // Each rung gives up less than the next. Particles, rounds and drawings go
   // first; then the keys are let stray a little further from the flight,
   // which keeps every one the motion needs; only then are ticks skipped.
+  // Past those, blocks and blasts are drawn plainer and the keys sparser
+  // still; then what is at work on bodies goes, then the effects; at the
+  // last, a flight with more going on than any post holds keeps only a key
+  // a second, rather than not be sent at all.
   const details: AnimDetail[] = [
     { stride: 1, tol: 0.6, sparks: 120, art: 8, pellets: 200 },
     { stride: 1, tol: 0.6, sparks: 60, art: 6, pellets: 100 },
@@ -2596,12 +2651,17 @@ export function animation(rec: Recording, v: View = BASE_VIEW, from = 0): string
     { stride: 1, tol: 1.4, sparks: 15, art: 3, pellets: 30 },
     { stride: 1, tol: 2.5, sparks: 0, art: 2, pellets: 20 },
     { stride: 2, tol: 4, sparks: 0, art: 1, pellets: 12 },
-    { stride: 4, tol: 6, sparks: 0, art: 0, pellets: 8 },
+    { stride: 2, tol: 4, sparks: 0, art: 1, pellets: 12, lite: true },
+    { stride: 4, tol: 6, sparks: 0, art: 0, pellets: 8, lite: true },
+    { stride: 6, tol: 8, sparks: 0, art: 0, pellets: 4, lite: true },
+    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, lite: true, plain: true },
+    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, lite: true, plain: true, effects: false },
+    { stride: 25, tol: 20, sparks: 0, art: 0, pellets: 0, lite: true, plain: true, effects: false },
   ]
   let svg = ''
   for (const d of details) {
     svg = animate(rec, d)
-    if (svg.length <= ANIM_BUDGET) break
+    if (postedLength(svg) <= POST_ROOM) break
   }
   skip = 0
 
