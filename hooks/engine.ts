@@ -286,7 +286,8 @@ type Contact = {
   bias: number
 }
 
-type Arbiter = { a: Body; b: Body; cs: Contact[]; friction: number; bounce: number }
+/** Two bodies touching; `roll` the lever their rolling resistance acts on, `Pr` the hold it has built up against their turning. */
+type Arbiter = { a: Body; b: Body; cs: Contact[]; friction: number; bounce: number; roll: number; Pr: number }
 
 /** A pin through two bodies at one point, as Box2D-lite's Joint. */
 export type Joint = {
@@ -1671,6 +1672,47 @@ function collide(A: Body, B: Body): Contact[] {
 // Solver
 
 /**
+ * Rolling resistance for each unit of grip and of give: the pair's friction,
+ * times how soft the two are together (less hard), times this, is the share
+ * of the radius their weight bears ahead of where they touch.
+ */
+const ROLLING = 0.25
+
+/**
+ * How round a body rolls, 0 to 1: the cosine of the angle its outline turns
+ * through at its sharpest corner, the share of its turning that carries over
+ * that corner. A circle has no corner and rolls on all of it; an octagon
+ * carries cos 45° over each; a box turns a right angle, so tips onto a face
+ * and stops.
+ */
+function roundness(b: Body): number {
+  const n = b.norms.length / 2
+  let least = 1
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    least = Math.min(least, b.norms[2 * i]! * b.norms[2 * j]! + b.norms[2 * i + 1]! * b.norms[2 * j + 1]!)
+  }
+
+  return Math.max(0, least)
+}
+
+/**
+ * Rolling resistance between two bodies that touch: what rolls flattens a
+ * little where it presses and dents what it rolls on, so its weight bears a
+ * little ahead of where it touches, and the way on is always a slope it
+ * climbs. The softer and grippier the two, the deeper the dent and the harder
+ * the climb: a rubber ball soon stops on earth, a steel ball rolls on along
+ * steel. Answers the lever, in meters, their weight on each other acts on
+ * against their turning: that share of the radius the rounder one rolls on,
+ * none for what has only sharp corners to tip over.
+ */
+function rollingLever(a: Body, b: Body): number {
+  const give = (m: Matter) => Math.min(1, Math.max(0, 1 - m.hard))
+
+  return ROLLING * Math.sqrt(a.friction * b.friction) * (give(a.matter) + give(b.matter)) * Math.max(a.r * roundness(a), b.r * roundness(b))
+}
+
+/**
  * Readies the contacts for this step and answers the impact they carry: for
  * each contact closing faster than a resting one, the impulse it takes to
  * stop it (closing speed times effective mass). Resting weight counts nothing,
@@ -1739,6 +1781,10 @@ function warmStart(arb: Arbiter): void {
     b.vy += b.invMass * Py
     b.av += b.invI * (r2x * Py - r2y * Px)
   }
+  if (arb.Pr !== 0) {
+    a.av -= a.invI * arb.Pr
+    b.av += b.invI * arb.Pr
+  }
 }
 
 function applyImpulse(arb: Arbiter): void {
@@ -1784,6 +1830,24 @@ function applyImpulse(arb: Arbiter): void {
     b.vx += b.invMass * Px
     b.vy += b.invMass * Py
     b.av += b.invI * (r2x * Py - r2y * Px)
+  }
+
+  // Rolling resistance: the weight one rests on the other with, at its lever,
+  // holds back their turning against each other, as friction holds back their
+  // sliding. Only that weight: the push of a blow is for the bounce and the
+  // friction to answer, as only a blow breaks things.
+  if (arb.roll > 0) {
+    let pressed = 0
+    for (const c of arb.cs) pressed += c.Pn
+    const ny = arb.cs[0]!.ny
+    const top = ny > 0 ? b : a
+    const resting = top.invMass > 0 ? top.mass * Math.max(0, top.gscale) * Math.abs(ny) * -GRAVITY * DT : Infinity
+    const max = arb.roll * Math.min(pressed, resting)
+    const Pr0 = arb.Pr
+    arb.Pr = Math.max(-max, Math.min(max, Pr0 - (b.av - a.av) / (a.invI + b.invI)))
+    const dPr = arb.Pr - Pr0
+    a.av -= a.invI * dPr
+    b.av += b.invI * dPr
   }
 }
 
@@ -2146,6 +2210,8 @@ function physicsStep(g: Game): void {
           cs,
           friction: Math.sqrt(b1.friction * b2.friction),
           bounce: Math.max(b1.bounce, b2.bounce),
+          roll: rollingLever(b1, b2),
+          Pr: 0,
         })
         const glue = g.time > GRACE ? stickyPair(b1, b2) : null
         if (glue) {
