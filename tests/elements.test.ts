@@ -4,8 +4,6 @@ import {
   INERT,
   fire,
   matterOf,
-  newGame,
-  settleNow,
   tick,
   trigger,
   type Body,
@@ -17,6 +15,7 @@ import {
 } from '../hooks/engine'
 import { fly } from '../hooks/replay'
 import { animation, postedLength, vector } from '../hooks/vector'
+import { scene } from './kit/scenes'
 
 /** A thing the Forge might make: rated on the nine numbers, and nothing else said about it. */
 function thing(name: string, matter: Partial<Matter>, size = { width: 0.6, height: 0.6 }, extra: Partial<ShotSpec> = {}): ShotSpec {
@@ -68,8 +67,7 @@ function drop(matter: Partial<Matter>, r: Partial<Round> = {}): Round {
 
 /** A level, settled, with shots to spare. */
 function level(n: number): Game {
-  const g = newGame(n, 0)
-  settleNow(g)
+  const g = scene(n)
   g.shots = 99
 
   return g
@@ -300,7 +298,7 @@ test('fire, frost and the rest are drawn on what they are at work on, as they co
   expect(svg).toContain('<g id="pd-fire">')
   expect(svg).toContain('<g id="pd-fuse">')
   expect(svg).toMatch(/<g visibility="hidden"><set attributeName="visibility" to="visible" begin="[\d.]+s" fill="freeze"\/>(?:<set[^>]*\/>)?<use href="#pd-fire"/)
-  expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
+  expect(postedLength(svg)).toBeLessThanOrEqual(95_000)
 })
 
 test('a power that fires something hot lights what it hits', () => {

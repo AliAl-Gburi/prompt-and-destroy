@@ -19,6 +19,7 @@ import {
 } from '../hooks/engine'
 import { fly } from '../hooks/replay'
 import { animation, postedLength, vector } from '../hooks/vector'
+import { scene } from './kit/scenes'
 
 /** A round as the Forge might set one out: a thing thrown, unless told otherwise. */
 function round(r: Partial<Round> = {}): Round {
@@ -212,8 +213,7 @@ test('a bouncy round bounces off the ground; a plain one stops there', () => {
 })
 
 test('a hot round sets wood alight and leaves stone be', () => {
-  const g = newGame(3, 0)
-  settleNow(g)
+  const g = scene(3)
   const wood = g.bodies.find(b => b.mat === 'wood')!
   const stone = g.bodies.find(b => b.mat === 'stone')!
   setForge(g, { status: 'ready', item: spec('Rock', GUN.power), note: null })
@@ -268,7 +268,7 @@ test('a flight that shoots is animated round by round, each reaching where it st
   // A round is hidden the tick after its last pose, where it ended.
   for (const pt of rec.pellets) if (pt.died >= 0) expect(pt.poses.length / 2).toBe(pt.died - pt.born)
   const svg = animation(rec)
-  expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
+  expect(postedLength(svg)).toBeLessThanOrEqual(95_000)
   expect(svg).toContain('keyTimes=')
   expect(svg.split('<g id="pd-round-0"').length - 1).toBe(1)
   expect(svg.split('<use href="#pd-round-0"/>').length - 1).toBe(rec.pellets.length)
@@ -282,7 +282,7 @@ test('a spout of water is animated within what a post carries', () => {
   const { rec } = fly(g)
   expect(rec.pellets.length).toBe(DROP.count)
   const svg = animation(rec)
-  expect(postedLength(svg)).toBeLessThanOrEqual(98_000)
+  expect(postedLength(svg)).toBeLessThanOrEqual(95_000)
   expect((svg.match(/<circle r="5.5" fill="#/g) ?? []).length).toBe(DROP.count)
 })
 

@@ -149,12 +149,39 @@ export type Power = {
   gives?: Matter | null
   /** A second move, made when it (or each piece it became) next strikes something; 'none' for none. */
   then?: Ability
+  /** What that second move is called, where the Forge gave it a name of its own. */
+  thenName?: string
   /** Where the rounds come out: meters from the bounding box's center, y up. */
   from: [number, number]
   facing: Facing
   aim: Aim
   round: Round
 }
+
+/** What an object does of itself once it has landed. */
+export type After = 'rest' | 'prowl' | 'hop' | 'burrow' | 'climb' | 'roll' | 'flap' | 'splash'
+
+/** What the elements do to an object: heat it, soak it, freeze it, shock it. */
+export type State = 'hot' | 'wet' | 'cold' | 'shock'
+
+/** What one of the elements makes of an object, once, the first time it gets at it. */
+export type Turn = {
+  /** What it is now. */
+  name: string
+  /** How many times its size and its density it has become, 0.3 to 2.5 and 0.1 to 8. */
+  scale: number
+  density: number
+  /** These as they are now, where they changed. */
+  bounce?: number
+  color?: string
+  matter?: Matter
+  after?: After
+  /** A move it makes as it turns; 'none' for none. */
+  move: Ability
+}
+
+/** What an object sounds like, where it has a voice of its own: heard as it is flung, and as it strikes. */
+export type Voice = 'none' | 'ring' | 'honk' | 'squeak' | 'mewl' | 'quack' | 'growl' | 'roar' | 'wail' | 'whistle' | 'chatter' | 'hum' | 'jingle'
 
 /** What an object always does, up to two per object. */
 export type Trait = 'floaty' | 'fragile' | 'sticky' | 'magnetic' | 'piercing'
@@ -192,6 +219,25 @@ export type Item = {
    */
   art: string
   quip: string
+  // From here on, absent on an object forged before there was such a thing.
+  /** This take on it, in a few words, so the next one is another. */
+  take?: string
+  /** How much noise it makes, 0 to 1, landing and going off. */
+  loud?: number
+  /** What kind of noise that is. */
+  voice?: Voice
+  /** How much light it gives, 0 to 1. */
+  bright?: number
+  /** How much of the wind it catches, 0 (a brick) to 1 (a sail). */
+  wind?: number
+  /** What bugs make of it: 1 they come running, -1 they run away. */
+  lure?: number
+  /** What it does once it has landed. */
+  after?: After
+  /** What the elements make of it. */
+  turns?: Partial<Record<State, Turn>>
+  /** The power the second click fires. */
+  second?: { ability: Ability; power: Power } | null
 }
 
 export type Forge =
@@ -229,9 +275,29 @@ export type GameProps = {
 /** A finished level, tagged so a repeated post counts once. */
 export type GameResult = { id: string; level: number; score: number; won: boolean }
 
+/** Where a level is: what its sky, its ground and its rock look like. */
+export type Place = 'meadow' | 'foundry' | 'peaks' | 'garden' | 'stormhold' | 'hollow'
+
+/**
+ * What the player has in hand, in the sling or in the air, by its id:
+ * whether the sling has been drawn back with it, and which of its powers the
+ * next click fires (0: none), from which moment on each, in ms of the
+ * picture it comes with.
+ */
+export type Hand = { id: string; pulled: boolean; next: [at: number, power: 0 | 1 | 2][] }
+
+/**
+ * Something to be heard: from when, in ms of the picture it comes with; which
+ * sound; how loud, 0 to 1; where across the world, in meters; and of what:
+ * how big it is in meters, how hard, how much metal is in it, and how like
+ * glass it is.
+ */
+export type Sounded = [at: number, sound: string, loud: number, x: number, size: number, hard: number, iron: number, glass: number]
+
 /** What the game's Client posts to the hooks module. */
 export type GameMessage =
-  | { type: 'result'; level: number; score: number; won: boolean }
+  // On the terminal, where the game draws itself: what has just been heard, and the levels finished lately, each told of a few times over.
+  | { type: 'sounds'; place: Place; cues: Sounded[]; results?: GameResult[] }
   | {
       type: 'frame'
       seq: number
@@ -239,11 +305,18 @@ export type GameMessage =
       anim: boolean
       svg: string
       alt: string
+      /** Where it is, whose scenery the hooks module draws. */
+      place: Place
+      /** What stands there and acts (gates, machines, senses, rock), to be drawn with the scenery under a still frame; '' with a flight, which has its own. */
+      works: string
+      hand: Hand | null
+      /** What is heard over it. */
+      cues?: Sounded[]
       results: GameResult[]
     }
 
 declare module 'claude-code' {
   interface PluginState {
-    'prompt-and-destroy': { forge: Shaped<Forge>; progress: Shaped<Progress> }
+    'prompt-and-destroy': { forge: Shaped<Forge>; progress: Shaped<Progress>; sound: Shaped<boolean> }
   }
 }

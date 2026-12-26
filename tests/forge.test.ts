@@ -6,11 +6,14 @@ import {
   FORGE_MODEL,
   FORGE_SYSTEM,
   forgeRequest,
+  MAX_ART,
   MAX_PROMPT,
   matterWords,
   NO_MATTER,
   parseItem,
   sanitizeArt,
+  sketchOf,
+  wordsOf,
 } from '../hooks/forge'
 import type { Item } from '../types'
 
@@ -104,7 +107,7 @@ function count(markup: string, needle: string): number {
 test('the request quotes the prompt and the system prompt names every power', async () => {
   expect(forgeRequest('a "jar" of bees')).toBe('Object: "a \\"jar\\" of bees"')
   expect(forgeRequest('x'.repeat(200))).toBe(`Object: "${'x'.repeat(MAX_PROMPT)}"`)
-  expect(FORGE_MODEL).toBe('sonnet')
+  expect(FORGE_MODEL).toBe('claude-sonnet-5-6')
   expect(FORGE_MAX_TOKENS).toBeGreaterThanOrEqual(3000)
   for (const word of ['shoot', 'explode', 'split', 'rocket', 'grow', 'dive', 'boomerang', 'vortex']) expect(FORGE_SYSTEM).toContain(`"${word}"`)
   // What a round does is set out in properties the model sets from what the object is, never by object.
@@ -233,9 +236,11 @@ test('hostile art comes out clean and balanced', async () => {
 <svg viewBox="0 0 100 100" onload="alert(1)" xmlns="http://www.w3.org/2000/svg">
   <script>alert('x')</script>
   <style>path { fill: red }</style>
-  <defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs>
+  <defs><linearGradient id="g" href="https://evil.example/g.svg#a" onload="x()"><stop offset="0" stop-color="url(https://evil.example/)"/></linearGradient></defs>
   <g onclick="steal()" style="fill:red" class="a" id="b">
-    <path d="M0 0L100 0L100 100Z" fill="url(#g)" onmouseover="x()" stroke="url(#g)"/>
+    <animate attributeName="href" values="javascript:x();javascript:y()" dur="1s" onbegin="x()"/>
+    <set attributeName="onload" to="alert(1)"/><animateTransform attributeName="transform" type="rotate" values="0 1 1;url(x) 1 1" dur="1s"/>
+    <path d="M0 0L100 0L100 100Z" fill="url(#g)" onmouseover="x()" stroke="url(https://evil.example/#g)"/>
     <image href="https://evil.example/x.png" width="10" height="10"/>
     <foreignObject width="100" height="100"><div xmlns="http://www.w3.org/1999/xhtml"><circle r="5"/>hi</div></foreignObject>
     <a href="javascript:alert(1)"><rect width="10" height="10"/></a>
@@ -253,7 +258,7 @@ test('hostile art comes out clean and balanced', async () => {
   expect(wellFormed(art)).toBe(true)
   for (const bad of [
     'script', 'style', 'onload', 'onclick', 'onmouseover', 'image', 'href', 'foreignObject', 'div', 'text', 'Hello',
-    'url(', 'class', ' id=', '<a', 'javascript', 'Gradient', 'stop', 'eval', 'hi<', '<svg', '-3',
+    'url(', 'class', ' id=', '<a', 'javascript', 'Gradient', 'stop', 'eval', 'hi<', '<svg', '-3', 'evil', 'animate', '<set', 'onbegin',
   ]) {
     expect(art).not.toContain(bad)
   }
@@ -266,6 +271,101 @@ test('hostile art comes out clean and balanced', async () => {
   expect(art).toContain('<line x1="0" y1="0" x2="10" y2="10" stroke="#000" stroke-linecap="round"/>')
   expect(count(art, '<g')).toBe(count(art, '</g>'))
   expect(count(art, '<path')).toBe(2)
+})
+
+test('a shape that draws nothing takes what moves it with it', () => {
+  const swell = '<animate attributeName="r" values="5;30;5" dur="1.5s" repeatCount="indefinite"/>'
+  const fade = '<animate attributeName="opacity" values="0;1;0" dur="2s" repeatCount="indefinite"/>'
+  const rect = '<rect x="10" y="10" width="80" height="80" fill="#c0392b"/>'
+  for (const nothing of [
+    `<circle cx="50" cy="50" fill="none" stroke="#ffd166">${swell}</circle>`,
+    `<ellipse cx="50" cy="50" rx="20">${fade}</ellipse>`,
+    `<circle cx="50" cy="50" r="2em">${fade}</circle>`,
+    `<path d="${'M10 10L20 20'.repeat(400)}">${fade}</path>`,
+    `<path d="M10 10LNaN 20">${fade}</path>`,
+    `<polygon fill="#fff">${fade}</polygon>`,
+  ]) {
+    for (const body of [rect + nothing, nothing + rect, `<g>${nothing}${rect}</g>`, `<g transform="rotate(10 50 50)">${rect}${nothing}</g>`]) {
+      const art = sanitizeArt(`<svg viewBox="0 0 100 100">${body}</svg>`, '#888888', 1, 1)
+      expect(wellFormed(art)).toBe(true)
+      expect(art).not.toContain('animate')
+      expect(count(art, '<rect')).toBe(1)
+    }
+  }
+})
+
+test('what is drawn far past the thing is no part of it', () => {
+  const body = '<rect x="10" y="10" width="80" height="80" fill="#c0392b"/><circle cx="50" cy="50" r="20" fill="#ffffff"/><path d="M20 80h60v10h-60z" fill="#222222"/><path d="M30 30q10 -20 20 0t20 0" fill="none" stroke="#222222"/>'
+  const plain = sanitizeArt(`<svg viewBox="0 0 100 100">${body}</svg>`, '#888888', 1, 1)
+  for (const giant of [
+    '<circle cx="50" cy="50" r="5000" fill="#123456"/>',
+    '<path d="M-4000 -4000H4000V4000Z" fill="#123456"/>',
+    '<path d="M50 50c0 -9000 9000 0 9000 9000z" fill="#123456"/>',
+    '<path d="M0 50A5000 5000 0 1 1 100 50" fill="#123456"/>',
+    '<path d="m0 50a5000 5000 0 11100 0" fill="#123456"/>',
+    '<polygon points="50,50 60,9000 70,50" fill="#123456"/>',
+    '<g transform="translate(20 20) scale(40)"><rect width="30" height="30" fill="#123456"/></g>',
+    '<line x1="0" y1="50" x2="100" y2="50" stroke="#123456" stroke-width="4000"/>',
+  ]) {
+    const art = sanitizeArt(`<svg viewBox="0 0 100 100">${giant}${body}</svg>`, '#888888', 1, 1)
+    expect(art).not.toContain('#123456')
+    expect(art.replace(/<g[^>]*><\/g>/, '')).toBe(plain)
+  }
+  // (The other way round, the same circle is all but a straight line.)
+  expect(sanitizeArt(`<svg viewBox="0 0 100 100">${body}<path d="M0 50A5000 5000 0 0 1 100 50" stroke="#123456"/></svg>`, '#888888', 1, 1)).toContain('#123456')
+  // Nor does what is small swell to fill the sky; a glow a little past the edge is as it was drawn.
+  const swells = (r: number) => sanitizeArt(`<svg viewBox="0 0 100 100">${body}<circle cx="50" cy="50" r="30" fill="#123456"><animate attributeName="r" values="30;${r};30" dur="2s"/></circle></svg>`, '#888888', 1, 1)
+  expect(swells(9000)).not.toContain('animate')
+  expect(swells(9000)).toContain('#123456')
+  expect(swells(60)).toContain('values="30;60;30"')
+})
+
+test('a drawing larger than the canvas it gave itself is brought back to its size, whole', () => {
+  const big = sanitizeArt('<svg viewBox="0 0 100 100"><rect x="100" y="100" width="800" height="800" fill="#c0392b"/><circle cx="500" cy="500" r="200" fill="#ffffff"/><circle cx="300" cy="300" r="50" fill="#222222"/><path d="M200 800h600" stroke="#222222"/></svg>', '#888888', 1, 1)
+  expect(count(big, '<circle')).toBe(2)
+  // From 100 to 900 of its own units, into a box of 100.
+  expect(big).toMatch(/^<g transform="translate\(-12\.\d+ -12\.\d+\) scale\(0\.12\d*\)">/)
+  expect(wellFormed(big)).toBe(true)
+})
+
+test('the object shown while it was written is the one that is made, whatever else is in the reply', () => {
+  const json = JSON.stringify(PIANO)
+  const svg = '<svg viewBox="0 0 200 120"><rect width="200" height="120" fill="#ff0000"/></svg>'
+  for (const reply of [
+    `${json}}\n${svg}`,
+    `${json}\n${json}\n${svg}`,
+    `${json}\n{the drawing follows}\n${svg}`,
+    `Here {it} is:\n${json}\n${svg}`,
+    `${json.slice(0, -1)},}\n${svg}`,
+    `${json}\n${svg}\n{done}`,
+  ]) {
+    const shown = sketchOf(reply, 'a piano', 'id')
+    const item = parseItem(reply, 'a piano', 'id')
+    expect(shown?.item?.name).toBe('Grand Piano')
+    expect(item?.name).toBe('Grand Piano')
+    expect(item?.art).toContain('#ff0000')
+  }
+  // One that never closed is none, and nor is a part of it.
+  const open = JSON.stringify({ ...PIANO, powers: [{ move: 'glide', name: 'Drift' }] }).slice(0, -1)
+  expect(parseItem(open, 'a piano', 'id')).toBeUndefined()
+})
+
+test('what is typed is words: nothing unseen in them, no letter cut in half', () => {
+  expect(wordsOf('  a\u0007 grand\t\u009b piano\n')).toBe('a grand piano')
+  // As an old Windows page wrote its quotes.
+  expect(wordsOf('grandma\u0092s \u0093best\u0094 bell')).toBe('grandma\'s "best" bell')
+  expect(wordsOf('\u202egnp.exe\u202c')).toBe('gnp.exe')
+  // A family is one letter, joined by something unseen.
+  expect(wordsOf('👩‍👧 on a sled')).toBe('👩‍👧 on a sled')
+  for (let k = 0; k < 4; k++) {
+    const said = wordsOf(`${'x'.repeat(k)}${'🦆'.repeat(200)}`)
+    expect(said.length).toBeLessThanOrEqual(MAX_PROMPT)
+    expect(said.length).toBeGreaterThan(MAX_PROMPT - 3)
+    expect([...said].every(c => c === 'x' || c === '🦆')).toBe(true)
+  }
+  expect(wordsOf(' \u0000 ')).toBe('')
+  const item = parseItem(JSON.stringify({ ...PIANO, name: `${'x'.repeat(23)}🦆` }), 'x', 'id')
+  expect(item?.name).toBe('x'.repeat(23))
 })
 
 test('a reply cut short keeps what was finished and closes what was open', async () => {
@@ -285,13 +385,13 @@ test('unclosed shapes do not swallow their siblings', async () => {
 test('art past the limits stops adding elements but stays balanced', async () => {
   const many = Array.from({ length: 400 }, (_, i) => `<rect x="${i}" y="1" width="2" height="2" fill="#ff00ff"/>`).join('')
   const art = sanitizeArt(`<svg viewBox="0 0 400 100"><g stroke="#000">${many}</g></svg>`, '#000000', 1, 1)
-  expect(count(art, '<rect')).toBeLessThanOrEqual(149)
-  expect(art.length).toBeLessThanOrEqual(8000)
+  expect(count(art, '<rect')).toBeLessThanOrEqual(169)
+  expect(art.length).toBeLessThanOrEqual(MAX_ART)
   expect(wellFormed(art)).toBe(true)
 
   const long = `<path d="M0 0${' L1 1'.repeat(790)}" fill="#ff0000"/>`
   const big = sanitizeArt(`<svg viewBox="0 0 10 10"><g>${long.repeat(6)}</g></svg>`, '#000000', 1, 1)
-  expect(big.length).toBeLessThanOrEqual(8000)
+  expect(big.length).toBeLessThanOrEqual(MAX_ART)
   expect(count(big, '<path')).toBeGreaterThanOrEqual(1)
   expect(wellFormed(big)).toBe(true)
 })

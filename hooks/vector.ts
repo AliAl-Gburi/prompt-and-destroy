@@ -1,8 +1,11 @@
 // Prompt & Destroy as vectors, for the surfaces that draw `Svg` (the desktop
-// app): the scenery once (backdrop); over it, while aiming, one transparent
-// SVG document per frame with everything that moves (vector); and for a shot
-// in flight, the whole flight recorded (replay.ts) and drawn as one SVG
-// animation (animation) that the surface plays at its own frame rate.
+// app): under it all the place (places.ts) and what stands in it and acts
+// (worldlook.ts), drawn anew only when some of that has changed (backdrop);
+// over it, while aiming, one transparent SVG document per frame with
+// everything else (vector); and for a shot in flight, the whole flight
+// recorded (replay.ts) and drawn as one SVG animation (animation) that the
+// surface plays at its own frame rate, the place put in where it is shown
+// (dress).
 //
 // Pure, like engine.ts. Shapes, strokes, gradients, opacity and SMIL, and
 // `<use>` of what a picture defines itself: what the desktop's sanitizer keeps
@@ -12,7 +15,9 @@
 import {
   BUG,
   LAUNCHER_X,
+  LIVE,
   MATERIALS,
+  RISE,
   TICK_MS,
   TIP_L,
   TIP_R,
@@ -21,6 +26,7 @@ import {
   bugsLeft,
   elementCode,
   hexColor,
+  isRock,
   jointAnchor,
   mix,
   parseColor,
@@ -35,72 +41,59 @@ import {
   type Body,
   type Effect,
   type Game,
+  type Kin,
+  type Matter,
   type Particle,
   type Pellet,
   type Round,
   type ShapeInfo,
   type ShotSpec,
 } from './engine'
+import {
+  BASE_VIEW,
+  DOWN,
+  FONT,
+  MAX_TALL,
+  MAX_WIDE,
+  MIN_TYPE,
+  S,
+  span,
+  VIEW_H,
+  VIEW_W,
+  begin,
+  dots,
+  esc,
+  hash,
+  hasSky,
+  LEVEL_LEFT,
+  linear,
+  loop,
+  n,
+  paintsFor,
+  place,
+  radial,
+  since,
+  stop,
+  stroke,
+  sx,
+  sy,
+  tenths,
+  timed,
+  timeless,
+  tinted,
+  useClock,
+  useView,
+  view,
+  withPaints,
+  type View,
+} from './ink'
+import type { Sounded } from '../types'
+import type { Place } from './levels'
+import { placeLife, placeScene } from './places'
+import type { Machine, Sensor, SensorKind, Zone } from './world'
+import { barrierLook, cable, draught, machineLook, machineLoop, machineUnder, pressRods, rockLook, sensorLook, worksMarkup, zoneOver, zoneUnder } from './worldlook'
 
-/** Picture units per meter. */
-const S = 40
-
-/**
- * What a picture shows of the world, in meters: from x0 to x1 across, from
- * y0 (a meter under the ground) up to y1. The whole level always shows; a
- * pane taller than the world's 2:1 shows more sky over it, a wider one more
- * land either side. `k` scales the words and bars to stay readable on a
- * narrow picture.
- */
-export type View = { x0: number; x1: number; y0: number; y1: number; k: number }
-/** The world as it was made: 26 by 13 meters. */
-export const BASE_VIEW: View = { x0: 0, x1: WORLD_W, y0: -1, y1: WORLD_H - 1, k: 1 }
-/** The tallest and the widest a picture gets, height over width: past them it fills the pane one way only. */
-const MAX_TALL = 2
-const MAX_WIDE = 0.3
-/** A picture's words are drawn at least this many pixels to a unit of type. */
-const MIN_TYPE = 0.62
-
-// The view being drawn: everything below draws through sx and sy and these.
-let view = BASE_VIEW
-let VIEW_W = WORLD_W * S
-let VIEW_H = WORLD_H * S
-
-/** Draws what follows for this view. */
-/**
- * The wall clock, in ms, when the picture being drawn was made. Loops that
- * run all the time (bugs breathing and blinking, clouds drifting, stars
- * twinkling) begin as far into themselves as this clock is, so every
- * picture, made whenever and shown over whichever, has them at the same
- * point: nothing jumps when a flight goes over a frame. 0 until set.
- */
-let clock = 0
-
-export function useClock(ms: number): void {
-  clock = ms
-}
-
-/** Seconds to the tenth: a loop's period, written as it is reckoned with. */
-function tenths(v: number): number {
-  return Math.round(v * 10) / 10
-}
-
-/** A SMIL begin for a loop of `period` seconds, at the clock's point in it, `shift` seconds along. */
-function loop(period: number, shift = 0): string {
-  const t = (((clock / 1000 + shift) % period) + period) % period
-
-  return `${-Math.round(t * 1000) / 1000}s`
-}
-
-export function useView(v: View): void {
-  if (v.x0 === view.x0 && v.x1 === view.x1 && v.y0 === view.y0 && v.y1 === view.y1 && v.k === view.k) return
-  view = v
-  VIEW_W = Math.round((v.x1 - v.x0) * S)
-  VIEW_H = Math.round((v.y1 - v.y0) * S)
-  scenery = ''
-  emptyBand = ''
-}
-
+export { BASE_VIEW, useClock, useView, type View } from './ink'
 
 /**
  * A desktop cell in pixels, measured from a screenshot of a ruler drawn in
@@ -137,344 +130,6 @@ export function pictureSize(cols: number, rows: number): { W: number; H: number;
   v.k = round(Math.min(1.8, Math.max(1, MIN_TYPE / px)))
 
   return { W, H, view: v }
-}
-const FONT = 'ui-rounded, ui-sans-serif, system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif'
-
-const sx = (x: number) => (x - view.x0) * S
-const sy = (y: number) => (view.y1 - y) * S
-
-/** A number short: one decimal at most. */
-function n(v: number): string {
-  const r = Math.round(v * 10) / 10
-
-  return Object.is(r, -0) ? '0' : String(r)
-}
-
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
-function hash(i: number): number {
-  let h = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
-}
-
-/** Places a body's own frame (y up, meters) on screen (y down, pixels). */
-function place(x: number, y: number, a: number): string {
-  const deg = (-a * 180) / Math.PI
-
-  return `translate(${n(sx(x))} ${n(sy(y))})${Math.abs(deg) > 0.05 ? ` rotate(${n(deg)})` : ''}`
-}
-
-// ---------------------------------------------------------------------------
-// Paints: the gradients the pictures are lit with. Each is drawn on the box
-// of what it fills, so one wood serves every plank, a diagonal one lighting
-// a plank from above and a post from its left; and a picture defines only the
-// ones it uses, once, at its end (`withPaints`).
-
-const stop = (at: number, color: string, alpha = 1) => `<stop offset="${at}" stop-color="${color}"${alpha < 1 ? ` stop-opacity="${alpha}"` : ''}/>`
-const linear = (id: string, stops: string, dir: string) => `<linearGradient id="${id}"${dir}>${stops}</linearGradient>`
-const radial = (id: string, stops: string, at = '') => `<radialGradient id="${id}"${at}>${stops}</radialGradient>`
-/** Top to bottom, and top left to bottom right. */
-const DOWN = ' x2="0" y2="1"'
-const SLANT = ' x2="1" y2="1"'
-
-const PAINTS: Record<string, string> = {
-  // Blocks, lit from the upper left.
-  'pd-wood': linear('pd-wood', stop(0, '#dca46a') + stop(0.5, '#b47c43') + stop(1, '#87582b'), SLANT),
-  'pd-stone': linear('pd-stone', stop(0, '#b9bec8') + stop(0.5, '#9298a2') + stop(1, '#6b717c'), SLANT),
-  'pd-concrete': linear('pd-concrete', stop(0, '#d6d0c4') + stop(0.5, '#b3ada2') + stop(1, '#8b857a'), SLANT),
-  'pd-metal': linear('pd-metal', stop(0, '#c8d5e2') + stop(0.28, '#8ea2b6') + stop(0.5, '#c2d0de') + stop(0.72, '#7b8fa4') + stop(1, '#5a6c80'), SLANT),
-  'pd-glass': linear('pd-glass', stop(0, '#e2f8ff', 0.75) + stop(0.45, '#9fdcf5', 0.35) + stop(1, '#4fb0d8', 0.6), SLANT),
-  // A block's edges catching the light: lit along its top and left, shaded along its foot and right; steel's brighter.
-  'pd-bevel': linear('pd-bevel', stop(0, '#ffffff', 0.55) + stop(0.42, '#ffffff', 0.06) + stop(0.58, '#000000', 0.06) + stop(1, '#000000', 0.42), SLANT),
-  'pd-sheen': linear('pd-sheen', stop(0, '#ffffff', 0.9) + stop(0.4, '#ffffff', 0.12) + stop(0.6, '#000000', 0.08) + stop(1, '#000000', 0.5), SLANT),
-  // A bug's round shell, its eyes, and the shadow under things.
-  'pd-shell': radial('pd-shell', stop(0, '#f2c2ff') + stop(0.35, '#c865e0') + stop(0.8, '#9234b0') + stop(1, '#6a1f84'), ' fx="0.36" fy="0.28"'),
-  'pd-eye': radial('pd-eye', stop(0, '#ffffff') + stop(0.7, '#f3efff') + stop(1, '#cdc3e6'), ' fx="0.42" fy="0.36"'),
-  'pd-shadow': radial('pd-shadow', stop(0, '#000000', 0.5) + stop(0.55, '#000000', 0.22) + stop(1, '#000000', 0)),
-  // Fire, from its red tips down to its yellow root; its heart; a thing glowing hot; frost.
-  'pd-flame': linear('pd-flame', stop(0, '#ff2a12', 0.55) + stop(0.35, '#ff5420') + stop(0.75, '#ff9a1c') + stop(1, '#ffc93c'), DOWN),
-  'pd-core': linear('pd-core', stop(0, '#ffb347') + stop(0.55, '#ffe066') + stop(1, '#fff8d0'), DOWN),
-  'pd-heat': radial('pd-heat', stop(0, '#fff3a6', 0.95) + stop(0.35, '#ffb020', 0.85) + stop(0.75, '#ff6a1a', 0.7) + stop(1, '#ff3300', 0.55)),
-  'pd-ice': linear('pd-ice', stop(0, '#ffffff', 0.9) + stop(0.5, '#d6f4ff', 0.55) + stop(1, '#8fd6ff', 0.7), SLANT),
-  // A fireball: white at its heart, out through yellow and orange to a red that fades.
-  'pd-fireball': radial('pd-fireball', stop(0, '#fff7cc') + stop(0.3, '#ffd166') + stop(0.62, '#ff8a2a') + stop(0.86, '#e8451e', 0.9) + stop(1, '#b8261a', 0)),
-  // The bars and the words.
-  'pd-bar': linear('pd-bar', stop(0, '#111a40', 0.92) + stop(1, '#070b1a', 0.8), DOWN),
-  'pd-rule': linear('pd-rule', stop(0, '#ff8a3d', 0) + stop(0.12, '#ff8a3d') + stop(0.88, '#ffd166') + stop(1, '#ffd166', 0), ''),
-  'pd-gold': linear('pd-gold', stop(0, '#fff5bf') + stop(0.5, '#ffd166') + stop(1, '#ff9a1f'), DOWN),
-  'pd-brand': linear('pd-brand', stop(0, '#ff6f2a') + stop(1, '#ffc34d'), ''),
-  'pd-coin': radial('pd-coin', stop(0, '#fff7d4') + stop(0.5, '#ffd166') + stop(1, '#d4870f'), ' fx="0.35" fy="0.3"'),
-  'pd-leather': linear('pd-leather', stop(0, '#8a5d36') + stop(1, '#4a2d16'), SLANT),
-  'pd-cloud': radial('pd-cloud', stop(0, '#cdd8ff', 0.16) + stop(0.55, '#b9c6f5', 0.08) + stop(1, '#b9c6f5', 0)),
-  'pd-meteor': linear('pd-meteor', stop(0, '#ffffff') + stop(1, '#c8d4ff', 0), ''),
-  // A column lifting things, brightest at its foot; a twister's funnel, lit on its left; a wave, pale at its crest.
-  'pd-lift': linear('pd-lift', stop(0, '#b9f6ff', 0) + stop(0.6, '#b9f6ff', 0.16) + stop(1, '#e8fdff', 0.5), DOWN),
-  'pd-funnel': linear('pd-funnel', stop(0, '#eef2f8', 0.75) + stop(0.5, '#b8c2d2', 0.55) + stop(1, '#7d8798', 0.7), ''),
-  'pd-water': linear('pd-water', stop(0, '#d8f4ff') + stop(0.25, '#6fd0ff') + stop(1, '#1f6fd0'), DOWN),
-}
-
-/**
- * A paint made for a color, named for it (short: a flight has many): `ps-`
- * a soft round puff of it, `pk-` a white-hot point glowing out into it,
- * `pg-` light of it fading out, `pl-` a ball of it lit from its upper left.
- */
-function colorPaint(id: string): string {
-  const m = /^p([skgl])-([0-9a-f]{6})$/.exec(id)
-  if (!m) return ''
-  const c = `#${m[2]}`
-  switch (m[1]) {
-    case 's':
-      return radial(id, stop(0, c, 0.9) + stop(0.5, c, 0.6) + stop(1, c, 0))
-    case 'k':
-      return radial(id, stop(0, '#ffffff') + stop(0.28, c) + stop(1, c, 0))
-    case 'g':
-      return radial(id, stop(0, c, 0.55) + stop(0.4, c, 0.22) + stop(1, c, 0))
-    default: {
-      const v = parseInt(m[2]!, 16)
-
-      return radial(id, stop(0, hexColor(mix(v, 0xffffff, 0.5))) + stop(0.5, c) + stop(1, hexColor(shade(v, 0.55))), ' fx="0.34" fy="0.3"')
-    }
-  }
-}
-
-/** A color's paint of a kind (see `colorPaint`): soft, spark, glow or lit, as a fill or stroke. */
-function tinted(kind: 's' | 'k' | 'g' | 'l', color: number): string {
-  return `url(#p${kind}-${hexColor(color).slice(1)})`
-}
-
-/** `body`, and after it every paint it uses and does not define itself, each once. */
-function withPaints(body: string): string {
-  let defs = ''
-  const done = new Set<string>()
-  for (const m of body.matchAll(/url\(#(p[a-z]{0,2}-[a-z0-9-]+)\)/g)) {
-    const id = m[1]!
-    if (done.has(id)) continue
-    done.add(id)
-    if (!body.includes(`id="${id}"`)) defs += PAINTS[id] ?? SKY_PAINTS[id] ?? colorPaint(id)
-  }
-
-  return defs ? `${body}<defs>${defs}</defs>` : body
-}
-
-// ---------------------------------------------------------------------------
-// The scenery, drawn once
-
-let scenery = ''
-
-/** A number to the whole pixel: what never moves is drawn at whole pixels, and its markup is the shorter. */
-const px = (v: number) => String(Math.round(v))
-
-function hillPath(f: (x: number) => number): string {
-  // One line command, its points following: a point every half meter is smooth at this size.
-  let d = `M-4 ${px(sy(-1))}L-4 ${px(sy(f(view.x0)))}`
-  for (let x = view.x0; x <= view.x1 + 0.01; x += 0.5) d += ` ${px(sx(x))} ${px(sy(f(x)))}`
-
-  return `${d} ${VIEW_W + 4} ${px(sy(f(view.x1)))} ${VIEW_W + 4} ${px(sy(-1))}Z`
-}
-
-/** The scenery: what never moves, drawn once a view, and what drifts and twinkles over it. */
-function drawScenery(): string {
-  return stillScenery() + ambience()
-}
-
-/**
- * What moves in the sky, at the clock's point: soft clouds drifting slowly
- * to and fro, spread over the sky's width and, in a tall one, down it (two
- * more there, where the world's own sky has no room for them); a few stars
- * twinkling; now and then a shooting star.
- */
-function ambience(): string {
-  const across = VIEW_W / (WORLD_W * S)
-  const bar = 34 * view.k
-  const deep = (sy(4) - bar) / (WORLD_H - 5) / S
-  const clouds: [number, number, number][] = [
-    [190, 92, 120],
-    [560, 58, 90],
-    [700, 140, 150],
-  ]
-  if (deep > 1.6) clouds.push([330, 230, 110], [860, 280, 140])
-  let out = ''
-  clouds.forEach(([x, y, w], i) => {
-    const cx = x * across
-    const cy = bar + (y - 34) * Math.max(1, deep)
-    const period = 150 + i * 23
-    // A long low body and the puffs heaped on it, each soft at its edge.
-    const puff = (dx: number, dy: number, rx: number, ry: number) => `<ellipse cx="${n(cx + dx * w)}" cy="${n(cy + dy * w)}" rx="${n(rx * w)}" ry="${n(ry * w)}"/>`
-    out +=
-      `<g fill="url(#pd-cloud)"><animateTransform attributeName="transform" type="translate" values="0 0;${n(40 + w / 3)} 0;0 0" dur="${period}s" begin="${loop(period, i * 37)}" repeatCount="indefinite"/>` +
-      puff(0.05, 0.02, 0.62, 0.2) +
-      puff(-0.18, -0.07, 0.3, 0.17) +
-      puff(0.16, -0.09, 0.36, 0.21) +
-      `</g>`
-  })
-  // Twinkling stars, each at its own pace, none over the moon.
-  const mx = VIEW_W - 160
-  const my = 44 + 34 * view.k
-  for (let i = 0; i < Math.round(9 * across); i++) {
-    const x = hash(i + 909) * VIEW_W
-    const y = 40 + hash(i + 919) * Math.max(10, sy(4) - 60)
-    if (Math.hypot(x - mx, y - my) < 90) continue
-    const period = tenths(2.2 + hash(i + 929) * 2.6)
-    out +=
-      `<circle cx="${n(x)}" cy="${n(y)}" r="${n(1 + hash(i + 939) * 0.8)}" fill="#ffffff">` +
-      `<animate attributeName="opacity" values="0.9;0.15;0.9" dur="${n(period)}s" begin="${loop(period, i * 0.7)}" repeatCount="indefinite"/></circle>`
-  }
-  // A shooting star across the high sky every quarter of a minute or so, gone in a moment.
-  const period = 13.7
-  const sx0 = VIEW_W * 0.78
-  const sy0 = bar + 30
-  const time = `dur="${period}s" begin="${loop(period, 5)}" repeatCount="indefinite"`
-  out +=
-    `<g opacity="0"><animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;0.01;0.035;0.06;1" ${time}/>` +
-    `<animateTransform attributeName="transform" type="translate" values="0 0;${n(-VIEW_W * 0.26)} 95;${n(-VIEW_W * 0.26)} 95" keyTimes="0;0.06;1" ${time}/>` +
-    `<path d="M${n(sx0)} ${n(sy0)}l70 -26" stroke="url(#pd-meteor)" stroke-width="2.2" stroke-linecap="round"/></g>`
-
-  return out
-}
-
-/** The scenery's own paints, defined in it, so a flight drawn over it has them too. */
-const SKY_PAINTS: Record<string, string> = {
-  'pds-sky': linear('pds-sky', stop(0, '#070b1f') + stop(0.62, '#18275a') + stop(0.88, '#2f3d76') + stop(1, '#4b4a82'), DOWN),
-  'pds-dusk': radial('pds-dusk', stop(0, '#a07ee6', 0.34) + stop(0.5, '#6d61c9', 0.13) + stop(1, '#6d61c9', 0)),
-  'pds-band': radial('pds-band', stop(0, '#dfe6ff', 0.1) + stop(0.6, '#c9d3ff', 0.04) + stop(1, '#c9d3ff', 0)),
-  'pds-star': radial('pds-star', stop(0, '#ffffff', 0.75) + stop(0.25, '#dfe6ff', 0.25) + stop(1, '#dfe6ff', 0)),
-  'pds-halo': radial('pds-halo', stop(0, '#fff6d6', 0.42) + stop(0.24, '#f4efd8', 0.15) + stop(1, '#c8d4ff', 0)),
-  'pds-moon': radial('pds-moon', stop(0, '#fffef6') + stop(0.55, '#f2ecce') + stop(1, '#d2c79a'), ' fx="0.36" fy="0.32"'),
-  'pds-far': linear('pds-far', stop(0, '#3a5089') + stop(1, '#1e2b55'), DOWN),
-  'pds-mid': linear('pds-mid', stop(0, '#27386a') + stop(1, '#131d3d'), DOWN),
-  'pds-near': linear('pds-near', stop(0, '#1b2649') + stop(1, '#0c1429'), DOWN),
-  'pds-mist': linear('pds-mist', stop(0, '#aab8ff', 0) + stop(0.5, '#aab8ff', 0.11) + stop(1, '#aab8ff', 0), DOWN),
-  'pds-soil': linear('pds-soil', stop(0, '#5f432c') + stop(0.3, '#48331f') + stop(1, '#22170e'), DOWN),
-  'pds-turf': linear('pds-turf', stop(0, '#a3e886') + stop(0.3, '#62b14c') + stop(1, '#2c5925'), DOWN),
-  'pds-blade': linear('pds-blade', stop(0, '#b3f093') + stop(1, '#3a7631'), DOWN),
-  'pds-post': linear('pds-post', stop(0, '#c99360') + stop(0.45, '#97663a') + stop(1, '#5b3a1e'), ''),
-  'pds-vignette': radial('pds-vignette', stop(0.55, '#000000', 0) + stop(1, '#01020a', 0.42), ' cy="0.42" r="0.78"'),
-}
-
-function stillScenery(): string {
-  if (scenery) return scenery
-  const parts: string[] = []
-  const top = sy(0)
-  const across = VIEW_W / (WORLD_W * S)
-  // The sky: deep overhead, dusky violet at the horizon where its glow lies
-  // low behind the hills; the galaxy's band rising across it, thick with
-  // faint stars.
-  parts.push(
-    `<rect width="${VIEW_W}" height="${px(top + 2)}" fill="url(#pds-sky)"/>`,
-    `<ellipse cx="${px(VIEW_W * 0.42)}" cy="${px(top)}" rx="${px(VIEW_W * 0.78)}" ry="${px(Math.min(top * 0.6, 280))}" fill="url(#pds-dusk)"/>`,
-  )
-  const bx = (t: number) => VIEW_W * (0.02 + 0.96 * t)
-  const by = (t: number) => top * (0.86 - 0.8 * t)
-  const tilt = n((Math.atan2(by(1) - by(0), bx(1) - bx(0)) * 180) / Math.PI)
-  let band = ''
-  for (let k = 0; k < 5; k++) {
-    const t = (k + 0.5) / 5
-    band += `<ellipse cx="${px(bx(t))}" cy="${px(by(t))}" rx="${px(VIEW_W * 0.16)}" ry="${px(20 + hash(k + 51) * 16)}" transform="rotate(${tilt} ${px(bx(t))} ${px(by(t))})"/>`
-  }
-  parts.push(`<g fill="url(#pds-band)">${band}</g>`)
-  const dust: [number, number][] = []
-  for (let i = 0; i < Math.round(36 * across); i++) {
-    const t = hash(i + 1201)
-    const off = (hash(i + 1301) - 0.5) * (hash(i + 1401) + 0.2) * 60
-    dust.push([Math.round(bx(t) - off * 0.3), Math.round(by(t) + off)])
-  }
-  parts.push(`<path d="${dots(dust)}" stroke="#dfe6ff" stroke-width="1.1" stroke-linecap="round" opacity="0.5"/>`)
-  // Stars, as many to a patch of sky however much there is, in four
-  // brightnesses; a few of the brightest glowing, with a twinkle's cross.
-  const stars = Math.round((70 * VIEW_W * sy(3.5)) / (WORLD_W * S * (WORLD_H - 4.5) * S))
-  const lit: [number, number][][] = [[], [], [], []]
-  let crosses = ''
-  let glows = ''
-  for (let i = 0; i < stars; i++) {
-    const x = Math.round(hash(i) * VIEW_W)
-    const y = Math.round(hash(i + 101) * sy(3.5))
-    const o = Math.min(3, Math.floor(hash(i + 303) * 4))
-    if (i % 11 === 0) {
-      const k = Math.round(3 + hash(i + 202) * 3)
-      crosses += `M${x - k} ${y}h${2 * k}M${x} ${y - k}v${2 * k}`
-      glows += `<circle cx="${x}" cy="${y}" r="${px(k * 1.6)}"/>`
-    }
-    lit[o]!.push([x, y])
-  }
-  lit.forEach((pts, o) => parts.push(`<path d="${dots(pts)}" stroke="#e6ecff" stroke-width="${n(1.3 + o * 0.6)}" stroke-linecap="round" opacity="${n(0.42 + o * 0.17)}"/>`))
-  if (glows) parts.push(`<g fill="url(#pds-star)">${glows}</g>`, `<path d="${crosses}" stroke="#eef2ff" stroke-width="1" opacity="0.7"/>`)
-  // The moon, high on the right under the bar along the top: its light
-  // spread round it, lit from the upper left, its far side in shadow, its
-  // seas and craters soft.
-  const mx = VIEW_W - 160
-  const my = 44 + 34 * view.k
-  parts.push(
-    `<circle cx="${mx}" cy="${n(my)}" r="150" fill="url(#pds-halo)"/>`,
-    `<circle cx="${mx}" cy="${n(my)}" r="32" fill="url(#pds-moon)"/>`,
-    `<path d="M${mx + 6} ${n(my - 31.4)}A32 32 0 0 1 ${mx + 6} ${n(my + 31.4)}A24 32 0 0 0 ${mx + 6} ${n(my - 31.4)}Z" fill="#b8ad82" opacity="0.32"/>`,
-    `<g fill="#d8cfa6" opacity="0.7"><ellipse cx="${mx - 9}" cy="${n(my - 9)}" rx="9" ry="6.5"/><ellipse cx="${mx + 8}" cy="${n(my + 9)}" rx="7" ry="5"/></g>`,
-    `<g fill="none" stroke="#c9bf95" stroke-width="1.2"><circle cx="${mx - 14}" cy="${n(my + 11)}" r="3.4"/><circle cx="${mx + 10}" cy="${n(my - 14)}" r="2.6"/><circle cx="${mx - 2}" cy="${n(my + 20)}" r="2"/></g>`,
-  )
-  // (The clouds, twinkling stars and shooting stars move: they are drawn fresh, in `ambience`.)
-  // Three ranges of hills, hazier the further off, each lit along its ridge
-  // by the moon; mist lying in the valley before the nearest; pines on it.
-  const far = (x: number) => 3.4 + 1.1 * Math.sin(x * 0.15 + 0.4) + 0.4 * Math.sin(x * 0.5 + 1)
-  const mid = (x: number) => 2.2 + 0.9 * Math.sin(x * 0.23 + 1.3) + 0.5 * Math.sin(x * 0.61)
-  const near = (x: number) => 1.1 + 0.6 * Math.sin(x * 0.37 + 4) + 0.3 * Math.sin(x * 1.1 + 2)
-  parts.push(
-    `<path d="${hillPath(far)}" fill="url(#pds-far)" stroke="#6f86c9" stroke-width="1.5" stroke-opacity="0.45" opacity="0.8"/>`,
-    `<path d="${hillPath(mid)}" fill="url(#pds-mid)" stroke="#4e65a8" stroke-width="2" stroke-opacity="0.6"/>`,
-    `<rect y="${n(sy(1.9))}" width="${VIEW_W}" height="${n(sy(0.5) - sy(1.9))}" fill="url(#pds-mist)"/>`,
-  )
-  let pines = ''
-  for (let x = view.x0 + 0.3; x < view.x1; x += 0.7 + hash(Math.round(x * 10) + 77) * 0.9) {
-    if (hash(Math.round(x * 10) + 99) < 0.3) continue
-    const h = (0.45 + hash(Math.round(x * 10) + 88) * 0.45) * S
-    const w = h * 0.56
-    const tx = sx(x)
-    const ty = sy(near(x)) + 3
-    pines += `M${px(tx)} ${px(ty - h)}l${n(w * 0.32)} ${n(h * 0.45)}h${n(-w * 0.13)}l${n(w * 0.31)} ${n(h * 0.55)}h${n(-w)}l${n(w * 0.31)} ${n(-h * 0.55)}h${n(-w * 0.13)}Z`
-  }
-  parts.push(`<path d="${pines}" fill="#121b37"/>`, `<path d="${hillPath(near)}" fill="url(#pds-near)" stroke="#3a5088" stroke-width="2" stroke-opacity="0.7"/>`)
-  // The ground: earth darkening with depth, pebbles in it; turf along its
-  // top, blades of grass and a few flowers standing in it.
-  parts.push(`<rect y="${n(top)}" width="${VIEW_W}" height="${n(VIEW_H - top)}" fill="url(#pds-soil)"/>`)
-  const pebbles: [number, number][] = []
-  for (let i = 0; i < Math.round(16 * across); i++) pebbles.push([Math.round(hash(i + 404) * VIEW_W), Math.round(top + 15 + hash(i + 505) * (VIEW_H - top - 18))])
-  parts.push(`<path d="${dots(pebbles)}" stroke="#2a1d14" stroke-width="4.4" stroke-linecap="round"/>`)
-  parts.push(`<rect y="${n(top)}" width="${VIEW_W}" height="10" fill="url(#pds-turf)"/>`, `<rect y="${n(top + 9)}" width="${VIEW_W}" height="3" fill="#1b3016" opacity="0.85"/>`)
-  let tufts = ''
-  for (let x = 4; x < VIEW_W; x += 10 + hash(x) * 11) {
-    const h = Math.round(4 + hash(x + 1) * 7)
-    tufts += `M${Math.round(x)} ${n(top + 1.5)}l2-${h} 1 ${Math.round(h * 0.7)} 2-${Math.round(h * 0.75)} 1 ${h}z`
-  }
-  parts.push(`<path d="${tufts}" fill="url(#pds-blade)" stroke="#1d3318" stroke-width="0.8" stroke-linejoin="round"/>`)
-  const flowers: [number, number][][] = [[], [], []]
-  for (let i = 0; i < Math.round(12 * across); i++) {
-    const x = hash(i + 707) * VIEW_W
-    if (Math.abs(x - sx(LAUNCHER_X)) < 30) continue
-    flowers[i % 3]!.push([Math.round(x), Math.round(top - 3 - hash(i + 717) * 4)])
-  }
-  ;['#ffd166', '#ff9ccf', '#c6b2ff'].forEach((c, i) => parts.push(`<path d="${dots(flowers[i]!)}" stroke="${c}" stroke-width="3.4" stroke-linecap="round"/>`))
-  // The launcher's post and fork, in a shadow of its own: lit from the left,
-  // bound with leather at its tips and its middle.
-  const fork = `M${n(sx(LAUNCHER_X))} ${n(sy(0))}V${n(sy(1.4))}M${n(sx(LAUNCHER_X))} ${n(sy(1.4))}L${n(sx(TIP_L.x))} ${n(sy(TIP_L.y))}M${n(sx(LAUNCHER_X + 0.05))} ${n(sy(1.4))}L${n(sx(TIP_R.x))} ${n(sy(TIP_R.y))}`
-  const lx = sx(LAUNCHER_X)
-  parts.push(
-    `<ellipse cx="${n(lx + 4)}" cy="${n(top + 2)}" rx="26" ry="6" fill="url(#pd-shadow)"/>`,
-    `<path d="${fork}" stroke="#1c1108" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
-    `<path d="${fork}" stroke="url(#pds-post)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`,
-    `<path d="M${n(lx - 2)} ${n(sy(0.1))}V${n(sy(1.3))}M${n(sx(TIP_L.x) + 1.5)} ${n(sy(TIP_L.y) + 4)}L${n(lx - 1)} ${n(sy(1.4) - 2)}" stroke="#e0ad78" stroke-width="2" stroke-linecap="round" opacity="0.8"/>`,
-    `<path d="M${n(lx - 6)} ${n(sy(0.55))}h12M${n(lx - 6)} ${n(sy(0.55) + 5)}h12" stroke="#3b2414" stroke-width="3" stroke-linecap="round"/>`,
-    ...[TIP_L, TIP_R].map(
-      t =>
-        `<circle cx="${n(sx(t.x))}" cy="${n(sy(t.y) + 6)}" r="5" fill="#5a3a1f" stroke="#1c1108" stroke-width="2"/><circle cx="${n(sx(t.x) - 1.4)}" cy="${n(sy(t.y) + 4.6)}" r="1.6" fill="#a8774a"/>`,
-    ),
-  )
-  // Darker toward the corners, as a lens sees a night.
-  parts.push(`<rect width="${VIEW_W}" height="${VIEW_H}" fill="url(#pds-vignette)"/>`)
-  scenery = withPaints(parts.join(''))
-
-  return scenery
 }
 
 // ---------------------------------------------------------------------------
@@ -519,14 +174,8 @@ function spotIn(seed: number, w: number, h: number, pad: number): [number, numbe
   return [(hash(seed) - 0.5) * Math.max(0, w - 2 * pad), (hash(seed + 1) - 0.5) * Math.max(0, h - 2 * pad)]
 }
 
-/** Dots, as one path: round-capped steps of next to nothing. */
-function dots(pts: [number, number][]): string {
-  return pts.map(([x, y]) => `M${n(x)} ${n(y)}h.01`).join('')
-}
-
-function stroke(d: string, color: string, width: number, extra = ''): string {
-  return `<path d="${d}" stroke="${color}" stroke-width="${width}" fill="none" stroke-linecap="round" stroke-linejoin="round"${extra}/>`
-}
+/** Whose knocks a material shows, where they are not its own; what is all give shows none. */
+const MARKED_AS: Record<string, string> = { keg: 'wood', rope: 'wood', ice: 'glass', tank: 'glass', vat: 'glass', cryo: 'glass', crystal: 'glass', glacier: 'glass', cell: 'metal', web: 'none', slime: 'none', thorn: 'none', field: 'none' }
 
 /**
  * A block's two stages of knocks, in its frame, each its material's own: wood
@@ -540,7 +189,9 @@ function damageMarks(b: Body): [string, string] {
   const x0 = -w / 2
   const y0 = -h / 2
   const seed = b.id * 7
-  switch (b.mat) {
+  switch (MARKED_AS[b.mat] ?? b.mat) {
+    case 'none':
+      return ['', '']
     case 'wood': {
       const long = w >= h
       const split = (k: number) => {
@@ -629,6 +280,20 @@ const PITS: Record<string, { rim: string; lip: string; core: string; run: string
   concrete: { rim: '#86806f', lip: '#dcd7cc', core: '#3f3b35', run: '' },
   glass: { rim: '#e8f8ff', lip: '#ffffff', core: '#ffffff', run: '' },
   metal: { rim: '#b45f22', lip: '#e39257', core: '#40200c', run: '#9b4a1a' },
+  ice: { rim: '#e8f8ff', lip: '#ffffff', core: '#ffffff', run: '' },
+  rubber: { rim: '#8e2018', lip: '#ff8a7a', core: '#3a0a06', run: '' },
+  keg: { rim: '#6e4a26', lip: '#d09a5e', core: '#1d1209', run: '' },
+  rope: { rim: '#6b5330', lip: '#e6c88e', core: '#2a1d0c', run: '' },
+  cell: { rim: '#b45f22', lip: '#e39257', core: '#40200c', run: '#9b4a1a' },
+  tank: { rim: '#e8f8ff', lip: '#ffffff', core: '#ffffff', run: '' },
+  vat: { rim: '#e8f8ff', lip: '#ffffff', core: '#ffffff', run: '' },
+  cryo: { rim: '#e8f8ff', lip: '#ffffff', core: '#ffffff', run: '' },
+  web: { rim: '#c8d4e2', lip: '#ffffff', core: '#0d1428', run: '' },
+  slime: { rim: '#1a5a24', lip: '#c8ff9a', core: '#0e3316', run: '' },
+  thorn: { rim: '#2a1c10', lip: '#8a7a4a', core: '#0d0a06', run: '' },
+  crystal: { rim: '#6a40c0', lip: '#f6ecff', core: '#2a1460', run: '' },
+  glacier: { rim: '#3478a8', lip: '#f2fcff', core: '#12405f', run: '' },
+  field: { rim: '#a8f4ff', lip: '#ffffff', core: '#0d1428', run: '' },
 }
 
 /** A block's two stages of being eaten away, in its frame: pits, then more and a ragged bite out of its top. */
@@ -701,7 +366,48 @@ const BLOCK_PAINT: Record<string, [string, string]> = {
   concrete: ['pd-concrete', '#4a463f'],
   metal: ['pd-metal', '#232b35'],
   glass: ['pd-glass', '#1f5a78'],
+  ice: ['pd-icy', '#6fa8c8'],
+  rubber: ['pd-rubber', '#6e1c16'],
+  keg: ['pd-keg', '#3a2412'],
+  cell: ['pd-cell', '#1b222b'],
+  tank: ['pd-glass', '#1f5a78'],
+  vat: ['pd-glass', '#1f5a78'],
+  cryo: ['pd-glass', '#1f5a78'],
+  rope: ['pd-rope', '#6b5330'],
 }
+
+/**
+ * A block that is no box, in its own frame: a boulder come loose, a weight or
+ * a blade off its machine. Its material's paint, lit round its upper left,
+ * and a little of what it is made of.
+ */
+function lumpLook(b: Body, lite: boolean): string {
+  const [paint, edge] = BLOCK_PAINT[b.mat] ?? BLOCK_PAINT.stone!
+  const R = b.r * S * 0.9
+  const spots = (count: number, seed: number): [number, number][] =>
+    Array.from({ length: count }, (_, i) => {
+      const a = (i + hash(seed + i)) * 2.4
+      const r = R * (0.2 + 0.5 * hash(seed + i + 9))
+
+      return [Math.cos(a) * r, Math.sin(a) * r]
+    })
+  let body = outline(b, `url(#${paint})`, edge)
+  if (lite) return body
+  if (b.mat === 'wood') body += `<g fill="none" stroke="#7a4d24" stroke-width="1.4" opacity="0.7"><circle r="${n(R * 0.72)}"/><circle r="${n(R * 0.46)}"/><circle r="${n(R * 0.2)}"/></g>`
+  else if (b.mat === 'metal') body += `<circle r="${n(R * 0.62)}" fill="none" stroke="#5a6c80" stroke-width="1.6"/><path d="${dots(spots(4, 3))}" stroke="#2a333e" stroke-width="3.4" stroke-linecap="round"/>`
+  else if (b.mat === 'ice') body += `<path d="M${n(-R * 0.5)} ${n(-R * 0.4)}L${n(-R * 0.05)} ${n(R * 0.05)}L${n(-R * 0.2)} ${n(R * 0.6)}M${n(-R * 0.05)} ${n(R * 0.05)}L${n(R * 0.5)} ${n(R * 0.25)}" stroke="#ffffff" stroke-width="1.4" fill="none" opacity="0.8"/>`
+  else {
+    const pits = spots(Math.max(4, Math.round(R / 6)), b.id * 7)
+    body += `<path d="${dots(pits)}" stroke="${edge}" stroke-width="4.4" stroke-linecap="round" opacity="0.4"/><path d="${dots(pits.map(([x, y]) => [x + 0.8, y + 1]))}" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity="0.35"/>`
+    body += `<path d="M${n(R * 0.1)} ${n(-R * 0.75)}L${n(R * 0.24)} ${n(-R * 0.3)}L${n(R * 0.05)} ${n(R * 0.1)}L${n(R * 0.3)} ${n(R * 0.5)}" stroke="${edge}" stroke-width="1.5" fill="none" opacity="0.45"/>`
+  }
+
+  // Lit along its upper left, in shadow along its lower right, whatever its outline.
+  return `${body}<path d="M${n(-R * 0.82)} ${n(R * 0.16)}A${n(R * 0.84)} ${n(R * 0.84)} 0 0 1 ${n(R * 0.16)} ${n(-R * 0.82)}" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" fill="none" opacity="0.4"/><path d="M${n(R * 0.82)} ${n(-R * 0.16)}A${n(R * 0.84)} ${n(R * 0.84)} 0 0 1 ${n(-R * 0.16)} ${n(R * 0.82)}" stroke="#000000" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.25"/>`
+}
+
+/** What a tank holds, by the color it shows through the glass. */
+const HELD: Record<string, string> = { tank: '#3fa7ff', vat: '#8cff3a', cryo: '#d6f4ff' }
 
 /**
  * A block in its own frame (pixels, y down), with `marks` (its damage) drawn
@@ -711,6 +417,9 @@ const BLOCK_PAINT: Record<string, [string, string]> = {
  * and bevel only, for a picture with much to draw in little room.
  */
 function blockLook(b: Body, marks: string, lite = false): string {
+  const wall = barrierLook(b, lite)
+  if (wall) return wall + marks
+  if (b.shape !== 'box') return lumpLook(b, lite) + marks
   const w = b.hw * 2 * S
   const h = b.hh * 2 * S
   const x0 = -w / 2
@@ -790,6 +499,48 @@ function blockLook(b: Body, marks: string, lite = false): string {
     ]
     body += `<path d="${dots(corners)}" stroke="#2a333e" stroke-width="3.4" stroke-linecap="round"/><path d="${dots(corners.map(([x, y]) => [x - 0.6, y - 0.6]))}" stroke="#f4f8fc" stroke-width="1.2" stroke-linecap="round"/>`
     body += bevel('pd-sheen')
+  } else if (b.mat === 'ice') {
+    body += rect('url(#pd-icy)', '#6fa8c8')
+    // Rimed at its edge, a flaw of light through it, and a glint.
+    body += `<rect x="${n(x0 + 2.5)}" y="${n(y0 + 2.5)}" width="${n(w - 5)}" height="${n(h - 5)}" rx="1.5" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-dasharray="3 2.5" opacity="0.75"/>`
+    body += `<path d="M${n(x0 + w * 0.2)} ${n(y0 + 3)}L${n(x0 + w * 0.42)} ${n(h * 0.05)}L${n(x0 + w * 0.32)} ${n(-y0 - 3)}M${n(x0 + w * 0.42)} ${n(h * 0.05)}L${n(x0 + w * 0.62)} ${n(h * 0.2)}" stroke="#ffffff" stroke-width="1.2" fill="none" opacity="0.8"/>`
+    body += `<path d="M${n(-x0 - 5)} ${n(y0 + 5)}h.01" stroke="#ffffff" stroke-width="3.4" stroke-linecap="round"/>`
+  } else if (b.mat === 'rubber') {
+    // A bumper: round-cornered, a white stripe down its length.
+    body += `<rect x="${n(x0)}" y="${n(y0)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(9, Math.min(w, h) / 2))}" fill="url(#pd-rubber)" stroke="#6e1c16" stroke-width="2.6"/>`
+    body += stroke(long ? `M${n(x0 + 5)} 0H${n(-x0 - 5)}` : `M0 ${n(y0 + 5)}V${n(-y0 - 5)}`, '#ffe2dc', 2.4, ' stroke-dasharray="7 5"')
+    body += bevel()
+  } else if (b.mat === 'keg') {
+    // A barrel: staves, two iron hoops, a red band, and a fuse on top.
+    body += `<rect x="${n(x0)}" y="${n(y0)}" width="${n(w)}" height="${n(h)}" rx="${n(Math.min(8, w / 3))}" fill="url(#pd-keg)" stroke="#3a2412" stroke-width="2.6"/>`
+    body += stroke(`M${n(-w * 0.22)} ${n(y0 + 2)}V${n(-y0 - 2)}M${n(w * 0.22)} ${n(y0 + 2)}V${n(-y0 - 2)}M0 ${n(y0 + 2)}V${n(-y0 - 2)}`, '#3a2412', 1, ' opacity="0.6"')
+    body += `<rect x="${n(x0 + 1)}" y="${n(-h * 0.08)}" width="${n(w - 2)}" height="${n(h * 0.16)}" fill="#c0392b" opacity="0.9"/>`
+    body += stroke(`M${n(x0 + 1)} ${n(-h * 0.33)}H${n(-x0 - 1)}M${n(x0 + 1)} ${n(h * 0.33)}H${n(-x0 - 1)}`, '#2a2a30', 3.2)
+    body += stroke(`M0 ${n(y0)}q2.5 -5 6.5 -6`, '#3a2a20', 2) + `<circle cx="6.8" cy="${n(y0 - 6.5)}" r="2.4" fill="#ffd166"/>`
+  } else if (b.mat === 'cell') {
+    // A battery: a dark can, its copper cap pulsing, a bolt on its side.
+    body += rect('url(#pd-cell)', '#1b222b')
+    const k = Math.min(w, h)
+    body += `<rect x="${n(-w * 0.2)}" y="${n(y0 - 4)}" width="${n(w * 0.4)}" height="5" rx="1.5" fill="#d08a3a" stroke="#6a3a10" stroke-width="1"/>`
+    body += `<path d="M${n(k * 0.08)} ${n(-k * 0.3)}L${n(-k * 0.14)} ${n(k * 0.04)}H${n(k * 0.02)}L${n(-k * 0.08)} ${n(k * 0.32)}L${n(k * 0.16)} ${n(-k * 0.04)}H${n(0)}Z" fill="#ffd166" stroke="#7a4a00" stroke-width="0.8"/>`
+    body += `<circle cy="${n(y0 - 2)}" r="${n(Math.max(5, w * 0.3))}" fill="url(#pg-ffd166)"><animate attributeName="opacity" values="0.3;1;0.3" dur="0.8s" begin="${loop(0.8, b.id * 0.2)}" repeatCount="indefinite"/></circle>`
+    body += bevel('pd-sheen')
+  } else if (b.mat === 'tank' || b.mat === 'vat' || b.mat === 'cryo') {
+    // A glass tank three parts full, the surface rippling, held in two straps.
+    body += rect('url(#pd-glass)', '#1f5a78')
+    const top = y0 + h * 0.28
+    const q = (w - 5) / 4
+    body += `<path d="M${n(x0 + 2.5)} ${n(top)}q${n(q / 2)} -3 ${n(q)} 0t${n(q)} 0t${n(q)} 0t${n(q)} 0V${n(-y0 - 2.5)}H${n(x0 + 2.5)}Z" fill="${HELD[b.mat]}" opacity="0.8"/>`
+    body += `<path d="M${n(x0 + w * 0.3)} ${n(h * 0.2)}h.01M${n(x0 + w * 0.62)} ${n(h * 0.05)}h.01M${n(x0 + w * 0.5)} ${n(h * 0.32)}h.01" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" opacity="0.6"/>`
+    body += stroke(`M${n(-w * 0.3)} ${n(y0)}V${n(-y0)}M${n(w * 0.3)} ${n(y0)}V${n(-y0)}`, '#1f5a78', 3)
+    body += `<path d="M${n(x0 + 4.5)} ${n(y0 + 4.5)}h.01" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>`
+  } else if (b.mat === 'rope') {
+    // Twisted strands, an eye at each end.
+    body += `<rect x="${n(x0)}" y="${n(y0)}" width="${n(w)}" height="${n(h)}" rx="${n(w / 2)}" fill="url(#pd-rope)" stroke="#6b5330" stroke-width="1.4"/>`
+    let twist = ''
+    for (let y = y0 + 4; y < -y0 - 3; y += 5) twist += `M${n(x0 + 0.6)} ${n(y)}l${n(w - 1.2)} 3`
+    body += stroke(twist, '#7a5a30', 1, ' opacity="0.8"')
+    body += `<g fill="none" stroke="#3a2a1a" stroke-width="1.6"><circle cy="${n(y0 + 1)}" r="3.2"/><circle cy="${n(-y0 - 1)}" r="3.2"/></g>`
   } else {
     body += rect('url(#pd-glass)', '#1f5a78')
     body += `<rect x="${n(x0 + 2.5)}" y="${n(y0 + 2.5)}" width="${n(w - 5)}" height="${n(h - 5)}" rx="1.5" fill="none" stroke="#e4f8ff" stroke-width="1.2" opacity="0.7"/>`
@@ -809,8 +560,158 @@ function drawBug(b: Body, look: { x: number; y: number } | null): string {
 /** The soft shadow at a bug's feet, round its center (pixels): it stands on whatever it stands on. */
 const BUG_SHADOW = '<ellipse cy="15.5" rx="17" ry="4.2" fill="url(#pd-shadow)"/>'
 
+/** The shadow at a bug's feet, as big as it is; none under a flier, in the air. */
+function kinShadow(b: Body): string {
+  if (b.lift > 0) return ''
+  if (!bugStretch(b)) return BUG_SHADOW
+
+  return `<ellipse cy="${n(b.hh * S - 0.5)}" rx="${n(b.hw * S * 0.94)}" ry="${n(Math.min(7, 4.2 * Math.sqrt(b.hh / 0.4)))}" fill="url(#pd-shadow)"/>`
+}
+
 function bugShadow(b: Body): string {
-  return `<g transform="translate(${n(sx(b.x))} ${n(sy(b.y))})">${BUG_SHADOW}</g>`
+  const shadow = kinShadow(b)
+
+  return shadow ? `<g transform="translate(${n(sx(b.x))} ${n(sy(b.y))})">${shadow}</g>` : ''
+}
+
+/** The frame every bug is drawn in, whatever its size: the plain bug's, in pixels. */
+const BUG_W = 36
+const BUG_H = 32
+
+/** How a bug's drawing is stretched to its body (its kind's size, or a piece split off one); '' as it is. */
+function bugStretch(b: Body): string {
+  const kx = (b.hw * 2 * S) / BUG_W
+  const ky = (b.hh * 2 * S) / BUG_H
+
+  return Math.abs(kx - 1) < 0.01 && Math.abs(ky - 1) < 0.01 ? '' : ` transform="scale(${n(kx)} ${n(ky)})"`
+}
+
+/** A kind's drawing's id: the plain bug's own, or its kind's (its wings folded, `fallen`). */
+function kinId(k: Kin, fallen: boolean): string {
+  return k.key === BUG.key ? 'pd-bug' : `pd-k-${k.key}${fallen ? '-x' : ''}`
+}
+
+/** The ink a kind is outlined in: its edge, deepened. */
+function kinInk(k: Kin): string {
+  return k.key === BUG.key ? '#2e1236' : hexColor(shade(k.edge, 0.55))
+}
+
+/** How big a kind's eyes are: what is wary looks out of big ones. */
+function kinEye(k: Kin): number {
+  return k.hop > 0 ? 6.4 : 5.4
+}
+
+/** The color of what a thing holds: sparks, acid, frost, water or fire. */
+function heldColor(h: Matter): string {
+  if (h.electric >= LIVE) return '#fff36b'
+  if (h.acid >= 0.1) return '#8cff3a'
+  if (h.heat <= -0.3) return '#bfefff'
+  if (h.heat >= 0.3) return '#ff9f1c'
+
+  return '#3fa7ff'
+}
+
+/**
+ * A kind's drawing, built from its numbers in the plain bug's frame: a shell
+ * of its color lit from the upper left, and a part for each thing it is or
+ * does. Walkers have legs; a puff is round, what it holds showing in its
+ * belly; jelly is see-through, bubbled and legless; a steel shell is plated
+ * and riveted; what is hot glows in its cracks and from under it; what is
+ * cold is frosted and hung with icicles; what goes off has a lit fuse; what
+ * splits has a seam; a flier has wings, beating (`fallen`: drooping, failed);
+ * what leaps has long hind legs, long feelers and big eyes; a mother carries
+ * eggs on her back; what lays wears a crown; and what takes breaks scowls.
+ */
+function kinDef(k: Kin, fallen: boolean): string {
+  const m = k.matter
+  const ink = kinInk(k)
+  const jelly = m.hard <= 0.05 && m.wet >= 0.3
+  const flies = k.fly > 0
+  const leaps = k.hop > 0
+  const hot = m.heat >= 0.3
+  const cold = m.heat <= -0.3
+  const ry = k.round ? 15.6 : 14
+  const cy = k.round ? 0 : 1
+  const eye = kinEye(k)
+  let back = ''
+  let front = ''
+  // Under it: the glow of its heat, or the puddle of itself it sits in.
+  if (hot) back += `<ellipse cx="0" cy="15" rx="21" ry="5.5" fill="url(#pg-ff7a1a)"/>`
+  if (jelly) back += `<ellipse cx="0" cy="12.5" rx="18.5" ry="4.5" fill="${hexColor(k.color)}" opacity="0.6"/>`
+  if (!k.round && !jelly && !flies) {
+    back += leaps
+      ? `<path d="M-11 5l-8 4l4 7M11 5l8 4l-4 7M-4 10l-2 6M4 10l2 6" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<path d="M-11 9l-3 7M-5 9l3 7M-3 9l-3 7M3 9l3 7M6 9l-3 7M12 9l3 7" stroke="${ink}" stroke-width="2.8" stroke-linecap="round"/>`
+  }
+  if (flies) {
+    const wing = (side: number) => `<ellipse cx="${side * 12}" cy="-12" rx="13" ry="7" transform="rotate(${side * (fallen ? 60 : 22)} ${side * 3} -6)"/>`
+    const flap = fallen ? '' : `<animateTransform attributeName="transform" type="scale" values="1 1;1 0.15;1 1" dur="0.2s" begin="${loop(0.2)}" repeatCount="indefinite"/>`
+    back += `<g fill="#f2fdff" fill-opacity="0.88" stroke="${ink}" stroke-width="1.4"><g>${flap}${wing(-1)}${wing(1)}</g></g>`
+  }
+  if (!k.round && !jelly && k.lays <= 0) {
+    const tip = hot ? 'ff9f1c' : cold ? 'bfefff' : 'ffd166'
+    const [tx, ty] = leaps ? [17, -27] : [15, -20]
+    back +=
+      `<path d="M-6 -12Q-10 ${ty - 1} ${-tx} ${ty}M6 -12Q10 ${ty - 1} ${tx} ${ty}" stroke="${ink}" stroke-width="2" fill="none" stroke-linecap="round"/>` +
+      `<g fill="url(#pg-${tip})"><circle cx="${-tx}" cy="${ty}" r="7"/><circle cx="${tx}" cy="${ty}" r="7"/></g>` +
+      `<g fill="${hexColor(mix(parseInt(tip, 16), 0xffffff, 0.45))}" stroke="${ink}" stroke-width="1.2"><circle cx="${-tx}" cy="${ty}" r="2.6"/><circle cx="${tx}" cy="${ty}" r="2.6"/></g>`
+  }
+  // Eggs carried on its back, peeping over its shell.
+  if (k.brood > 0) back += `<g fill="#f6ead0" stroke="${ink}" stroke-width="1.2"><ellipse cx="-8" cy="-11" rx="4.2" ry="5"/><ellipse cx="8" cy="-11" rx="4.2" ry="5"/><ellipse cx="0" cy="-14" rx="4.2" ry="5"/></g>`
+
+  // Steel plates across its shell, riveted.
+  if (m.hard >= 0.7) {
+    front +=
+      `<path d="M-16 -2Q0 -10 16 -2M-17 6Q0 -1 17 6" stroke="${ink}" stroke-width="1.8" fill="none"/>` +
+      `<path d="M-16 -0.6Q0 -8.6 16 -0.6M-17 7.4Q0 0.4 17 7.4" stroke="#ffffff" stroke-width="0.8" fill="none" opacity="0.45"/>` +
+      `<path d="M-12 1h.01M12 1h.01M-9 10h.01M9 10h.01M0 6h.01" stroke="${ink}" stroke-width="2.6" stroke-linecap="round"/>`
+  }
+  // Glowing cracks, breathing.
+  if (hot) {
+    front += `<path d="M-15 3l5 2l2 6M14 1l-5 3l-1 6M-3 9l3 4l3 -3M-2 -10l2 3l3 -2" stroke="#ffb347" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><animate attributeName="stroke-opacity" values="1;0.35;1" dur="1.4s" begin="${loop(1.4)}" repeatCount="indefinite"/></path>`
+  }
+  // Frost on its shell, icicles under it.
+  if (cold) {
+    front +=
+      `<path d="M-13 2l2.5 -3l2.5 3M-10.5 -1v6M8 6l2.5 -3l2.5 3M10.5 3v6M-2 9h4" stroke="#ffffff" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>` +
+      `<path d="M-9 13l1.6 6l1.6 -6ZM-1.5 14.5l1.6 7l1.6 -7ZM6 13l1.4 5l1.4 -5Z" fill="#effcff" stroke="#7fc8e8" stroke-width="0.8"/>`
+  }
+  // See-through, bubbles rising in it, its shine.
+  if (jelly) front += `<path d="M-9 7h.01M7 9h.01M10 2h.01M-3 11h.01" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0.55"/><path d="M-13 -3Q-11 -9 -5 -10" stroke="#ffffff" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.7"/>`
+  // Where it splits.
+  if (k.divide > 0) front += `<path d="M0 -12V14" stroke="${ink}" stroke-width="1.2" stroke-dasharray="2.5 2" opacity="0.55"/>`
+  // What it holds, in its belly.
+  if (k.holds) {
+    const h = k.holds
+    const mark =
+      h.electric >= LIVE
+        ? 'M-2 -1l3 3l-2 1l3 4'
+        : h.acid >= 0.1
+          ? 'M-4 7h.01M3 4h.01M1 9h.01'
+          : h.heat <= -0.3
+            ? 'M-3 5h6M0 2v6M-2 3l4 4M-2 7l4 -4'
+            : 'M-7 5q2 -2 4 0t4 0t4 0'
+    front += `<ellipse cx="0" cy="5" rx="11" ry="7.5" fill="${heldColor(h)}" opacity="0.8" stroke="#ffffff" stroke-opacity="0.6"/><path d="${mark}" stroke="#ffffff" stroke-width="${h.acid >= 0.1 ? 3 : 1.4}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+  }
+  // A fuse, lit, and warning spots.
+  if (m.explodes >= 0.5) {
+    front +=
+      `<path d="M-10 4h.01M10 7h.01M-4 10h.01M12 -1h.01" stroke="${ink}" stroke-width="3" stroke-linecap="round" opacity="0.45"/>` +
+      `<path d="M0 -15q2 -5 6 -6" stroke="#3a2a20" stroke-width="2" fill="none" stroke-linecap="round"/>` +
+      `<circle cx="6.5" cy="-21.5" r="3.4" fill="url(#pk-ffd166)"><animate attributeName="r" values="3.4;4.6;3.4" dur="0.3s" begin="${loop(0.3)}" repeatCount="indefinite"/></circle>`
+  }
+  // A crown on what lays; a scowl on what takes breaks.
+  if (k.lays > 0) front += `<path d="M-9 -12l1.5 -8l4 5l3.5 -7l3.5 7l4 -5l1.5 8Z" fill="url(#pd-gold)" stroke="#7a4a00" stroke-width="1.2" stroke-linejoin="round"/>`
+  if (k.lives > 1) front += `<path d="M-12.5 -11l9 3M12.5 -11l-9 3" stroke="${ink}" stroke-width="2.4" stroke-linecap="round"/>`
+  front +=
+    `<path d="${k.lives > 1 ? 'M-5 9Q0 6 5 9' : 'M-5 7Q0 10.5 5 7'}" stroke="${ink}" stroke-width="1.6" fill="none" stroke-linecap="round"/>` +
+    `<g fill="url(#pd-eye)" stroke="${ink}" stroke-width="1.6"><circle cx="-6" cy="-4" r="${eye}"/><circle cx="6" cy="-4" r="${eye}"/></g>`
+
+  return (
+    `<g id="${kinId(k, fallen)}">${back}` +
+    `<ellipse cx="0" cy="${cy}" rx="17.5" ry="${ry}" fill="url(#pl-${hexColor(k.color).slice(1)})" stroke="${ink}" stroke-width="2.8"${jelly ? ' fill-opacity="0.78"' : ''}/>` +
+    `${front}</g>`
+  )
 }
 
 /**
@@ -831,12 +732,39 @@ const BUG_DEF =
   `<ellipse cx="-10" cy="-8" rx="4.6" ry="2.2" fill="#ffffff" opacity="0.4" transform="rotate(-35 -10 -8)"/><circle cx="-14" cy="-3" r="1.2" fill="#ffffff" opacity="0.7"/>` +
   `<g fill="url(#pd-eye)" stroke="#2e1236" stroke-width="1.6"><circle cx="-6" cy="-4" r="5.4"/><circle cx="6" cy="-4" r="5.4"/></g></g>`
 
-/** The bug drawing's definition, for a picture with bugs in it. */
-function bugDefs(any: boolean): string {
-  return any ? `<defs>${BUG_DEF}</defs>` : ''
+/** Whether a bug is a flier whose wings have failed. */
+function hasFallen(b: Body): boolean {
+  return (b.kin?.fly ?? 0) > 0 && b.lift <= 0
 }
 
-function bugLook(b: Body, look: { x: number; y: number } | null): string {
+/** The drawings of the kinds among `bugs`, each once, for a picture with them in it: of each, as it is seen there, its wings failed or not (or both). */
+function bugDefs(bugs: Body[], downs = (b: Body) => [hasFallen(b)]): string {
+  const done = new Set<string>()
+  let defs = ''
+  for (const b of bugs) {
+    if (b.kind !== 'bug') continue
+    const k = b.kin ?? BUG
+    for (const down of downs(b)) {
+      const id = kinId(k, down)
+      if (done.has(id)) continue
+      done.add(id)
+      defs += k.key === BUG.key ? BUG_DEF : kinDef(k, down)
+    }
+  }
+
+  return defs ? `<defs>${defs}</defs>` : ''
+}
+
+/** A boss's breaks left, as gold pips over its head. */
+function livesPips(b: Body): string {
+  if (b.lives <= 1) return ''
+  let d = ''
+  for (let i = 0; i < b.lives; i++) d += `M${n((i - (b.lives - 1) / 2) * 7)} -27h.01`
+
+  return `<path d="${d}" stroke="#7a4a00" stroke-width="6.4" stroke-linecap="round"/><path d="${d}" stroke="#ffd166" stroke-width="4.2" stroke-linecap="round"/>`
+}
+
+function bugLook(b: Body, look: { x: number; y: number } | null, fallen = hasFallen(b)): string {
   const c = Math.cos(b.a)
   const s = Math.sin(b.a)
   // Where to look, in the bug's own frame, y down.
@@ -856,14 +784,20 @@ function bugLook(b: Body, look: { x: number; y: number } | null): string {
   // Periods in tenths, the same written as reckoned with, so frames agree on where each loop is.
   const breath = tenths(1.5 + hash(b.id * 7 + 1) * 0.7)
   const blink = tenths(2.8 + hash(b.id * 7 + 2) * 2.4)
-
-  return (
+  // Its lids its own color, as big as its eyes.
+  const k = b.kin ?? BUG
+  const plain = k.key === BUG.key
+  const lid = n(kinEye(k) + 0.9)
+  const living =
     `<g><animateTransform attributeName="transform" type="scale" values="1 1;1.04 0.96;1 1" dur="${n(breath)}s" begin="${loop(breath, b.id * 0.37)}" repeatCount="indefinite"/>` +
-    `<use href="#pd-bug"/><g fill="#1b0f22">${pupil(-6)}${pupil(6)}</g><g fill="#ffffff">${glint(-6)}${glint(6)}</g>` +
+    `<use href="#${kinId(k, fallen)}"/><g fill="#1b0f22">${pupil(-6)}${pupil(6)}</g><g fill="#ffffff">${glint(-6)}${glint(6)}</g>` +
     `<g transform="translate(0 -4)"><g transform="scale(1 0)">` +
     `<animateTransform attributeName="transform" type="scale" values="1 0;1 0;1 1;1 0" keyTimes="0;0.9;0.95;1" dur="${n(blink)}s" begin="${loop(blink, b.id * 1.3)}" repeatCount="indefinite"/>` +
-    `<g fill="#c45fdc" stroke="#2e1236" stroke-width="1.6"><ellipse cx="-6" cy="0" rx="6.3" ry="6.3"/><ellipse cx="6" cy="0" rx="6.3" ry="6.3"/></g></g></g></g>`
-  )
+    `<g fill="${plain ? '#c45fdc' : hexColor(k.color)}" stroke="${kinInk(k)}" stroke-width="1.6"><ellipse cx="-6" cy="0" rx="${lid}" ry="${lid}"/><ellipse cx="6" cy="0" rx="${lid}" ry="${lid}"/></g></g></g></g>`
+  const stretch = bugStretch(b)
+  const pips = livesPips(b)
+
+  return stretch || pips ? `<g${stretch}>${living}${pips}</g>` : living
 }
 
 /** A bug hopping for joy, out of the player's reach: its own rhythm, the clock's beat. */
@@ -888,14 +822,30 @@ function outline(info: ShapeInfo, fill: string, stroke: string, extra = ''): str
   return `<polygon points="${pts.trim()}" fill="${fill}" stroke="${stroke}" stroke-width="2.5" stroke-linejoin="round"${extra}/>`
 }
 
-/** A shot's look: the Forge's art where there is one, its colored outline otherwise. */
+/** What a drawing of the Forge's goes by in a picture, which has it once for everything that wears it. */
+function artId(art: string): string {
+  let h = 5381
+  for (let i = 0; i < art.length; i++) h = (Math.imul(h, 33) ^ art.charCodeAt(i)) >>> 0
+
+  return `i-${h.toString(36)}`
+}
+
+/** The first `most` of the drawings `specs` wear, set down for them to use, and which those are. */
+function artDefs(specs: (ShotSpec | null | undefined)[], most: number): { defs: string; has: Set<string> } {
+  const has = new Set<string>()
+  for (const spec of specs) if (spec?.art && has.size < most) has.add(spec.art)
+
+  return { has, defs: has.size > 0 ? `<defs>${[...has].map(art => `<g id="${artId(art)}">${art}</g>`).join('')}</defs>` : '' }
+}
+
+/** A shot's look: the Forge's art where there is one (set down by `artDefs`), its colored outline otherwise. */
 function shotLook(spec: ShotSpec | null, info: ShapeInfo, color: number, scale: number, art: boolean): string {
   if (spec && spec.art && art) {
     const k = (S / 100) * scale
     const W = spec.width * 100
     const H = spec.height * 100
 
-    return `<g transform="translate(${n(info.artX * S)} ${n(-info.artY * S)}) scale(${Math.round(k * 1000) / 1000}) translate(${n(-W / 2)} ${n(-H / 2)})">${spec.art}</g>`
+    return `<use href="#${artId(spec.art)}" transform="translate(${n(info.artX * S)} ${n(-info.artY * S)}) scale(${Math.round(k * 1000) / 1000}) translate(${n(-W / 2)} ${n(-H / 2)})"/>`
   }
   const edge = hexColor(shade(color, 0.35))
   let look = outline(info, tinted('l', color), edge)
@@ -980,13 +930,20 @@ function elementDefs(codes: Iterable<string>): string {
   for (const c of codes) for (const ch of c) used.add(ch)
   const defs = [...ELEMENTS].filter(ch => used.has(ch) && ELEMENT_DEFS[ch]).map(ch => ELEMENT_DEFS[ch]).join('')
 
-  return defs ? `<defs>${defs}</defs>` : ''
+  // (Each flicker where the clock has it, as every loop is.)
+  return defs ? `<defs>${defs.replace(/dur="([\d.]+)s"(?: begin="-([\d.]+)s")? repeat/g, (_, dur: string, on: string | undefined) => `dur="${dur}s" begin="${loop(Number(dur), Number(on ?? 0))}" repeat`)}</defs>` : ''
 }
 
 /** A body's own shape filled over, in its frame (a bug's round shell, else its outline). */
 function overShape(b: Body, fill: string, opacity: number, stroke = 'none'): string {
   const extra = ` opacity="${opacity}"`
-  if (b.kind === 'bug') return `<ellipse cx="0" cy="1" rx="17.5" ry="14" fill="${fill}" stroke="${stroke}" stroke-width="2.5"${extra}/>`
+  if (b.kind === 'bug') {
+    const kx = (b.hw * 2 * S) / BUG_W
+    const ky = (b.hh * 2 * S) / BUG_H
+    const round = b.kin?.round ?? false
+
+    return `<ellipse cx="0" cy="${n((round ? 0 : 1) * ky)}" rx="${n(17.5 * kx)}" ry="${n((round ? 15.6 : 14) * ky)}" fill="${fill}" stroke="${stroke}" stroke-width="2.5"${extra}/>`
+  }
 
   return outline(b, fill, stroke, extra)
 }
@@ -1014,7 +971,7 @@ function elementLayer(b: Body, letter: string): { turned: string; near: string }
       // Glowing hot: red at its edges, orange to yellow at its heart, breathing; its outline lit.
       return {
         turned:
-          `<g>${overShape(b, 'url(#pd-heat)', 0.9)}<animate attributeName="opacity" values="0.6;1;0.6" dur="0.9s" repeatCount="indefinite"/></g>` +
+          `<g>${overShape(b, 'url(#pd-heat)', 0.9)}<animate attributeName="opacity" values="0.6;1;0.6" dur="0.9s" begin="${loop(0.9)}" repeatCount="indefinite"/></g>` +
           overShape(b, 'none', 0.85, '#ffb03a'),
         near: '',
       }
@@ -1120,7 +1077,11 @@ function drawShot(g: Game, b: Body, art: boolean, ready: boolean): string {
     const glow = 0.6 + 0.35 * Math.sin(g.frame * 0.6)
     out += `<circle cx="${n(sx(b.x))}" cy="${n(sy(b.y))}" r="${n((b.r + 0.25) * S * READY)}" fill="url(#pg-ffd166)" opacity="${n(glow)}"/>`
   }
-  out += `<g transform="${place(b.x, b.y, b.a)}">${shotLook(b.spec, b, b.color, b.scale, art && !b.shard)}${atWork(b)}`
+  const code = elementCode(b)
+  // Under the ground there is only the earth it throws up; about on its own, it looks the way it goes.
+  if (code.includes('u')) return `${out}<g transform="translate(${n(sx(b.x))} ${n(sy(0))})">${mound(b.r * S)}</g>`
+  const look = shotLook(b.spec, b, b.color, b.scale, art && !b.shard)
+  out += `<g transform="${place(b.x, b.y, b.a)}">${code.includes('m') ? `<g transform="scale(-1 1)">${look}</g>` : look}${atWork(b)}`
 
   return out
 }
@@ -1151,21 +1112,19 @@ function celebration(e: number, words: string | null): string {
     const dur = 2.6 + hash(i * 3 + 5001) * 1.8
     const sway = (hash(i * 3 + 5002) - 0.5) * 90
     const w = 6 + hash(i + 5100) * 5
-    const t = (e + hash(i + 5300) * dur) % dur
     out +=
-      `<g transform="translate(${n(x)} -20)"><animateTransform attributeName="transform" type="translate" values="${n(x)} -20;${n(x + sway)} ${n(VIEW_H * 0.55)};${n(x - sway * 0.4)} ${n(VIEW_H + 20)}" dur="${n(dur)}s" begin="${-Math.round(t * 1000) / 1000}s" repeatCount="indefinite"/>` +
+      `<g transform="translate(${n(x)} -20)"><animateTransform attributeName="transform" type="translate" values="${n(x)} -20;${n(x + sway)} ${n(VIEW_H * 0.55)};${n(x - sway * 0.4)} ${n(VIEW_H + 20)}" dur="${n(dur)}s" begin="${since(e + hash(i + 5300) * dur)}" repeatCount="indefinite"/>` +
       `<rect x="${n(-w / 2)}" y="${n(-w / 4)}" width="${n(w)}" height="${n(w / 2)}" rx="1" fill="${CONFETTI[i % CONFETTI.length]}">` +
-      `<animateTransform attributeName="transform" type="rotate" values="0;360" dur="${n(0.7 + hash(i + 5200) * 0.9)}s" repeatCount="indefinite"/></rect></g>`
+      `<animateTransform attributeName="transform" type="rotate" values="0;360" dur="${n(0.7 + hash(i + 5200) * 0.9)}s" begin="${since(e)}" repeatCount="indefinite"/></rect></g>`
   }
   if (!words) return out
-  // Where the banner stands and how wide it runs, as wordsMarkup sets it.
+  // Round the banner, as wordsMarkup sets it.
   const k = view.k
-  const size = Math.min(30 * k, (VIEW_W - 40 * k) / (words.length * 0.56))
-  const base = Math.max(sy(9.4), 34 * k + size * 1.4)
+  const { x: mid, y: base, size } = bannerAt(words)
   const half = textWidth(words, size) / 2
-  out += `<ellipse cx="${n(VIEW_W / 2)}" cy="${n(base - size * 0.4)}" rx="${n(half + 90 * k)}" ry="${n(size * 1.7)}" fill="url(#pg-ffd166)" opacity="0.5"><animate attributeName="opacity" values="0.35;0.6;0.35" dur="1.6s" repeatCount="indefinite"/></ellipse>`
+  out += `<ellipse cx="${n(mid)}" cy="${n(base - size * 0.4)}" rx="${n(half + 90 * k)}" ry="${n(size * 1.7)}" fill="url(#pg-ffd166)" opacity="0.5"><animate attributeName="opacity" values="0.35;0.6;0.35" dur="1.6s" begin="${since(e)}" repeatCount="indefinite"/></ellipse>`
   ;[-1, 0, 1].forEach((side, i) => {
-    const x = VIEW_W / 2 + side * (half + 26 * k)
+    const x = mid + side * (half + 26 * k)
     const y = side === 0 ? base - size * 1.45 : base - size * 0.36
     const scale = (side === 0 ? 2.6 : 2.1) * k
     out +=
@@ -1285,9 +1244,19 @@ const SOFT = 1.4
 /** How much wider a spark is drawn: a hot point in its own glow. */
 const GLOW = 2.3
 
+/** What a bug feels, as it shows over its head: a heart, or a mark of fright. */
+function feeling(p: Particle): string {
+  const u = p.size * S
+  const at = (pts: number[]) => pts.map(v => n(v * u)).join(' ')
+  if (p.kind === 'heart') return `M0 ${at([0.5])}C${at([-0.9, -0.05, -0.45, -0.7, 0, -0.25])}C${at([0.45, -0.7, 0.9, -0.05, 0, 0.5])}Z`
+
+  return `M${at([-0.16, -0.7])}L${at([0.16, -0.7])}L${at([0.07, 0.12])}L${at([-0.07, 0.12])}ZM${at([-0.13, 0.28])}H${at([0.13])}V${at([0.54])}H${at([-0.13])}Z`
+}
+
 /** A particle around 0,0 as it looks `k` of the way through its life, `spun` degrees round. */
 function particleLook(p: Particle, k: number, spun: number): string {
   if (p.kind === 'smoke') return `<circle r="${n(p.size * S * 0.5 * SOFT * (1 + 1.2 * k))}" fill="${tinted('s', p.color)}" opacity="${n(0.5 * (1 - k))}"/>`
+  if (p.kind === 'heart' || p.kind === 'fright') return `<path d="${feeling(p)}" fill="${hexColor(p.color)}" stroke="#2a1020" stroke-width="1.2" paint-order="stroke" opacity="${n(Math.min(1, (1 - k) * 3))}"/>`
   if (p.kind === 'chunk') {
     const w = p.size * S
     const h = w * 0.6
@@ -1344,7 +1313,7 @@ function drawEffectNow(fx: Effect): string {
   if (fx.kind === 'score') {
     const fade = k < 0.6 ? 1 : (1 - k) / 0.4
 
-    return `<g transform="translate(${cx} ${n(sy(fx.y) - 48 * k)})" opacity="${n(fade)}">${scoreText(fx.text ?? '', fx.color)}</g>`
+    return `<g transform="translate(${cx} ${n(sy(fx.y + RISE * k))})" opacity="${n(fade)}">${scoreText(fx.text ?? '', fx.color)}</g>`
   }
 
   return ''
@@ -1372,19 +1341,18 @@ function drawPath(g: Game): string {
  * under the pointer instead, as the frames trail the pointer. `from`: where
  * the pouch was in the frame before, for the sling to glide from it to where
  * it is now over `glide` ms, so frames a pane draws ten times a second move
- * it smoothly.
+ * it smoothly. `fresh`: ms since the level was first shown.
  */
-type Detail = { art: number; particles: boolean; arc: boolean; from: { x: number; y: number } | null; glide: number; lite?: boolean }
+type Detail = { art: number; particles: boolean; arc: boolean; from: { x: number; y: number } | null; glide: number; fresh: number; lite?: boolean }
 
-/** The band across an empty launcher, drawn once a view. */
-let emptyBand = ''
+/** The band across an empty launcher. */
 function drawEmptyBand(): string {
   const d = `M${n(sx(TIP_L.x))} ${n(sy(TIP_L.y))}Q${n(sx(LAUNCHER_X))} ${n(sy(TIP_L.y - 0.25))} ${n(sx(TIP_R.x))} ${n(sy(TIP_R.y))}`
-  emptyBand ||=
+
+  return (
     `<path d="${d}" stroke="#1c1108" stroke-width="7" fill="none" stroke-linecap="round"/><path d="${d}" stroke="#e8b67a" stroke-width="4" fill="none" stroke-linecap="round"/>` +
     `<path d="${d}" stroke="#ffe7c2" stroke-width="1.1" fill="none" stroke-linecap="round" opacity="0.55" transform="translate(0 -1)"/>`
-
-  return emptyBand
+  )
 }
 
 /** How wide a run of text is drawn, near enough, at this size: what lays the words out. */
@@ -1440,13 +1408,12 @@ export function hudMarkup(g: Game): string {
 }
 
 function frame(g: Game, detail: Detail): string {
-  // The sky's drifting and twinkling over the backdrop, then everything else.
-  const parts: string[] = [ambience()]
+  const parts: string[] = []
   const pouch = pouchPosition(g)
 
   // The sling: drawn where the pouch is, gliding there from where it was.
   const from = detail.from && Math.hypot(detail.from.x - pouch.x, detail.from.y - pouch.y) > 0.01 ? detail.from : null
-  const dur = `${detail.glide / 1000}s`
+  const dur = `${detail.glide / 1000}s" begin="${since(0)}`
   const band = (tip: { x: number; y: number }, color: string) => {
     const to = `M${n(sx(tip.x))} ${n(sy(tip.y))}L${n(sx(pouch.x))} ${n(sy(pouch.y))}`
     const glide = from ? `<animate attributeName="d" from="M${n(sx(tip.x))} ${n(sy(tip.y))}L${n(sx(from.x))} ${n(sy(from.y))}" to="${to}" dur="${dur}" fill="freeze"/>` : ''
@@ -1462,23 +1429,24 @@ function frame(g: Game, detail: Detail): string {
   // What the bugs watch: the shot in flight, else the pouch.
   const flying = g.bodies.find(b => b.kind === 'shot' && !b.shard)
   const look = flying ? { x: flying.x, y: flying.y } : g.loaded ? pouch : null
-  let artLeft = detail.art
+  // (What is in the pouch before what has been flung, the last of that first.)
+  const drawn = artDefs([g.loaded, ...g.bodies.filter(b => b.kind === 'shot' && !b.shard).map(b => b.spec).reverse()], detail.art)
   const ready = g.phase === 'flying' && !g.abilityUsed && g.activeAbility !== 'none'
-  parts.push(elementDefs(g.bodies.map(elementCode)), bugDefs(g.bodies.some(b => b.kind === 'bug')))
+  parts.push(drawn.defs, elementDefs(g.bodies.map(elementCode)), bugDefs(g.bodies))
   let shadows = ''
   for (const b of g.bodies) if (b.kind === 'block' || b.kind === 'shot') shadows += groundShadow(b, b.x, b.y, b.a)
   parts.push(shadows, drawPath(g))
   for (const b of g.bodies) {
-    if (b.kind === 'ground') continue
+    // (The land and the machines on it are drawn with the place: see `worksMarkup`.)
+    if (b.kind === 'ground' || b.kind === 'machine') continue
     if (b.kind === 'block') parts.push(drawBlock(b, detail.lite))
     else if (b.kind === 'bug') parts.push(bugShadow(b), g.phase === 'lost' ? hopping(b, drawBug(b, look)) : drawBug(b, look))
     else {
-      const art = artLeft > 0 && !!b.spec?.art
-      if (art) artLeft--
-      parts.push(drawShot(g, b, art, ready && b === flying))
+      parts.push(drawShot(g, b, !!b.spec && drawn.has.has(b.spec.art), ready && b === flying))
     }
   }
   for (const j of g.joints) {
+    if (j.hinge) continue
     const p = jointAnchor(j)
     parts.push(
       `<circle cx="${n(sx(p.x))}" cy="${n(sy(p.y))}" r="6" fill="#9be564" stroke="#4f8a2a" stroke-width="1.5"/>`,
@@ -1520,7 +1488,7 @@ function frame(g: Game, detail: Detail): string {
         (from ? `<animateTransform attributeName="transform" type="translate" from="${offset}" to="0 0" dur="${dur}" fill="freeze"/>` : '') +
         `<rect x="${n(sx(pouch.x) - 6)}" y="${n(sy(pouch.y) - 7)}" width="12" height="14" rx="3" fill="url(#pd-leather)" stroke="#1c1108" stroke-width="2"/>` +
         `<path d="M${n(sx(pouch.x) - 3)} ${n(sy(pouch.y) - 4.5)}v9M${n(sx(pouch.x) + 3)} ${n(sy(pouch.y) - 4.5)}v9" stroke="#d6a873" stroke-width="0.9" stroke-dasharray="1.6 1.4" opacity="0.8"/>` +
-        `<g transform="${place(pouch.x, pouch.y, 0)}"><g>${reveal?.pop ?? ''}${shotLook(spec, info, color, 1, artLeft > 0)}</g></g></g>`,
+        `<g transform="${place(pouch.x, pouch.y, 0)}"><g>${reveal?.pop ?? ''}${shotLook(spec, info, color, 1, drawn.has.has(spec.art))}</g></g></g>`,
       band(TIP_R, '#e8b67a'),
       reveal?.front ?? '',
     )
@@ -1538,9 +1506,8 @@ function frame(g: Game, detail: Detail): string {
         `<circle cx="${n(sx(fx.x))}" cy="${n(sy(fx.y))}" r="${n(fx.r * S * (0.25 + 0.75 * life))}" fill="none" stroke="${hexColor(fx.color)}" stroke-width="${n(2 + 7 * (1 - life))}" opacity="${n(1 - life)}"/>`,
       )
     } else if (fx.kind === 'vortex') {
-      const fade = 1 - life
-      parts.push(`<g opacity="${n(fade)}">${vortexArms(fx, fx.t * 7)}</g>`)
-      parts.push(`<circle cx="${n(sx(fx.x))}" cy="${n(sy(fx.y))}" r="${n(14 + 6 * fade)}" fill="#05060f" opacity="${n(0.75 * fade)}"/>`)
+      const { glow, eye } = vortexEye(fx)
+      parts.push(`<g transform="translate(${n(sx(fx.x))} ${n(sy(fx.y))})" opacity="${n(1 - life)}">${glow}${vortexArms(fx, fx.t * 7)}${eye}</g>`)
     } else parts.push(lastingNow(fx))
   }
 
@@ -1551,6 +1518,12 @@ function frame(g: Game, detail: Detail): string {
   if (detail.particles) for (const p of g.particles) parts.push(drawParticle(p))
 
   if (g.phase === 'won' && g.endedAt >= 0) parts.push(celebration((g.frame - g.endedAt) * TICK_S, g.banner?.text ?? null))
+  // A level just come to: dark while its scenery loads under this, then there.
+  if (detail.fresh < DAWN_MS) {
+    parts.push(
+      `<rect width="${VIEW_W}" height="${VIEW_H}" fill="#060a18"><animate attributeName="opacity" values="1;1;0" keyTimes="0;0.35;1" dur="${DAWN_MS / 1000}s" begin="${since(detail.fresh / 1000)}" fill="freeze"/></rect>`,
+    )
+  }
   parts.push(hudMarkup(g), wordsMarkup(g, true))
 
   return svgDoc(withPaints(parts.join('')))
@@ -1589,20 +1562,26 @@ function boltLook(fx: Effect): string {
   )
 }
 
-/** The ground quaking: a crack zigzagging along it either side, deepest in the middle, and dust over it. */
-function quakeLook(fx: Effect): string {
-  const y = sy(0)
-  let d = ''
-  for (let i = 0; i <= 14; i++) {
-    const x = fx.x - fx.r + (i / 14) * fx.r * 2
-    const deep = 1 - Math.abs(x - fx.x) / fx.r
-    d += `${i ? 'L' : 'M'}${n(sx(x))} ${n(y + 2 + (i % 2 ? 7 : 1) * deep)}`
+/** The ground quaking: slabs of it heaved up, highest where it began, jolting each in its own time, in the dust they throw. */
+function quakeLook(fx: Effect, jolting: boolean): string {
+  const foot = n(sy(0) + 3)
+  const many = Math.max(9, Math.min(23, Math.round(fx.r * 3)))
+  let dust = ''
+  let slabs = ''
+  for (let i = 0; i < many; i++) {
+    const dx = ((i + 0.5) / many) * 2 - 1
+    const deep = 1 - dx * dx
+    const roll = hash(i + Math.round(fx.x * 13))
+    const x = sx(fx.x + dx * fx.r) + (roll - 0.5) * 8
+    const w = 9 + 9 * roll
+    const h = (9 + 30 * (fx.power ?? 0.5)) * (0.35 + 0.65 * deep) * (0.55 + 0.75 * roll)
+    const lean = dx * 12 + (roll - 0.5) * 10
+    const jolt = jolting ? `<animateTransform attributeName="transform" type="scale" values="1 0.35;1 1;1 0.6;1 1.15;1 0.35" dur="${n(0.3 + 0.2 * roll)}s" begin="${n(-roll)}s" repeatCount="indefinite"/>` : ''
+    slabs += `<g transform="translate(${n(x)} ${foot})"><path d="M${n(-w)} 0L${n(lean - w * 0.35)} ${n(-h)}L${n(lean + w * 0.45)} ${n(-h * 0.74)}L${n(w)} 0Z" fill="url(#pd-slab)" stroke="#1f150c" stroke-width="1.8" stroke-linejoin="round">${jolt}</path></g>`
+    if (i % 3 === 1) dust += `<ellipse cx="${n(x)}" cy="${n(sy(0) - 10 - h * 0.4)}" rx="${n(34 + 26 * roll)}" ry="${n(13 + h * 0.5)}" fill="url(#ps-a8967e)" opacity="0.4"/>`
   }
 
-  return (
-    `<ellipse cx="${n(sx(fx.x))}" cy="${n(y - 6)}" rx="${n(fx.r * S)}" ry="16" fill="url(#ps-8a7a66)" opacity="0.5"/>` +
-    `<path d="${d}" stroke="#1b1008" stroke-width="3.5" stroke-linejoin="round" fill="none"/>`
-  )
+  return dust + slabs
 }
 
 /** A column of light lifting what is in it, from the ground to the sky, rings of it rising. */
@@ -1620,36 +1599,65 @@ function liftLook(fx: Effect, rising: boolean): string {
       : `${ring(cy)}/>`
   }
 
-  return `<rect x="${n(x)}" y="${n(top)}" width="${n(w)}" height="${n(foot - top)}" fill="url(#pd-lift)"/>${rings}`
+  // Its foot aglow on the ground it lifts from.
+  const glow = `<ellipse cx="${n(x + w / 2)}" cy="${n(foot)}" rx="${n(w * 0.55)}" ry="${n(w * 0.14)}" fill="url(#ps-b9f6ff)" opacity="0.7"/>`
+
+  return `${glow}<rect x="${n(x - w * 0.06)}" y="${n(top)}" width="${n(w * 1.12)}" height="${n(foot - top)}" fill="url(#pd-lift)"/>${rings}`
 }
 
-/** A twister in its own frame, its foot at 0, 0: a funnel widening up into the sky, banded, the bands whirling. */
+/** A twister in its own frame, its foot at 0, 0: turning bands of wind one over another, a rope low down and flaring up into cloud, swaying; dust and bits of the ground whirled round its foot. */
 function twisterLook(fx: Effect, whirling: boolean): string {
   const H = (3.5 + 4 * (fx.power ?? 0.5)) * S
-  const foot = 0.25 * S
+  const foot = 0.22 * S
   const mouth = (fx.r + 0.6) * S
-  let out = `<path d="M${n(-foot)} 0L${n(-mouth)} ${n(-H)}Q0 ${n(-H - 24)} ${n(mouth)} ${n(-H)}L${n(foot)} 0Z" fill="url(#pd-funnel)"/>`
-  for (let i = 1; i <= 5; i++) {
-    const k = i / 6
-    const rx = foot + (mouth - foot) * k
-    const spin = whirling ? `<animate attributeName="stroke-dashoffset" values="0;${n(rx * 2)}" dur="${0.3 + 0.06 * i}s" repeatCount="indefinite"/>` : ''
-    out += `<ellipse cy="${n(-H * k)}" rx="${n(rx)}" ry="${n(rx * 0.22)}" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-dasharray="${n(rx * 0.7)} ${n(rx * 0.5)}" opacity="0.6">${spin}</ellipse>`
+  const wide = (k: number) => foot + (mouth - foot) * (0.55 * k + 0.45 * k * k * k)
+  const turning = (len: number, dur: number) => (whirling ? `<animate attributeName="stroke-dashoffset" values="${n(len)};0" dur="${n(dur)}s" repeatCount="indefinite"/>` : '')
+  const cloud = (dx: number, dy: number, rx: number, tone: string, o: number) => `<ellipse cx="${n(dx * mouth)}" cy="${n(-H + dy * mouth)}" rx="${n(rx * mouth)}" ry="${n(rx * mouth * 0.34)}" fill="url(#ps-${tone})" opacity="${o}"/>`
+  let bands = ''
+  const many = 8
+  for (let i = many; i >= 1; i--) {
+    const k = i / many
+    const rx = wide(k)
+    const ry = rx * 0.24
+    // Each sways a little after the one under it, so that it snakes.
+    const sway = whirling ? `<animateTransform attributeName="transform" type="translate" values="0 0;${n(3 + 7 * k)} 0;0 0;${n(-3 - 7 * k)} 0;0 0" dur="1.3s" begin="${n(-0.15 * i)}s" repeatCount="indefinite"/>` : ''
+    const front = Math.PI * rx * 0.62
+    bands +=
+      `<g>${sway}<ellipse cy="${n(-H * k)}" rx="${n(rx)}" ry="${n(ry + (H / many) * 0.62)}" fill="url(#pd-funnel)"/>` +
+      `<path d="M${n(-rx)} ${n(-H * k)}A${n(rx)} ${n(ry)} 0 0 0 ${n(rx)} ${n(-H * k)}" fill="none" stroke="#ffffff" stroke-width="${n(1.8 + 2.2 * k)}" stroke-linecap="round" stroke-dasharray="${n(front * 0.42)} ${n(front * 0.2)} ${n(front * 0.12)} ${n(front * 0.26)}" opacity="0.62">${turning(front, 0.34 + 0.05 * i)}</path></g>`
   }
+  const bits = (rx: number, up: number, size: number, tone: string, dur: number) => `<ellipse cy="${n(-up)}" rx="${n(rx)}" ry="${n(rx * 0.22)}" fill="none" stroke="${tone}" stroke-width="${size}" stroke-linecap="round" stroke-dasharray=".1 ${n(rx * 0.62)}">${turning(rx * 0.62 + 0.1, dur)}</ellipse>`
 
-  return out
+  return (
+    cloud(0, 0.02, 1.35, '8e9bb0', 0.75) +
+    bands +
+    cloud(-0.35, -0.1, 0.8, 'dfe6f0', 0.55) +
+    cloud(0.5, 0, 0.62, 'c4cedc', 0.5) +
+    `<ellipse cy="-6" rx="${n(foot * 5)}" ry="17" fill="url(#ps-b7a78c)" opacity="0.75"/>` +
+    bits(foot * 3.4, 9, 6, '#4b3a28', 0.22) +
+    bits(wide(0.3) * 1.35, H * 0.27, 5, '#5f4a34', 0.3)
+  )
 }
 
-/** A wave in its own frame, its front at 0, 0 on the ground, rolling right: a body of water curling over at its crest, foaming. */
+/** A wave in its own frame, its front at 0, 0 on the ground, rolling right: its back running down to nothing behind it, curling over at its crest in foam and spray. */
 function waveLook(fx: Effect): string {
   const h = fx.r * S
   const m = S
-  const fill = fx.gives && fx.gives.wet < 0.3 ? hexColor(fx.color) : 'url(#pd-water)'
-  const body = `M${n(-2.6 * m)} 0L${n(-2.6 * m)} ${n(-0.3 * h)}Q${n(-1.4 * m)} ${n(-0.85 * h)} ${n(-0.35 * m)} ${n(-h)}Q${n(0.3 * m)} ${n(-1.04 * h)} ${n(0.45 * m)} ${n(-0.72 * h)}Q${n(0.12 * m)} ${n(-0.8 * h)} ${n(0.02 * m)} ${n(-0.55 * h)}L${n(0.2 * m)} 0Z`
-  const crest = `M${n(-1.6 * m)} ${n(-0.72 * h)}Q${n(-0.9 * m)} ${n(-0.98 * h)} ${n(-0.35 * m)} ${n(-h)}Q${n(0.3 * m)} ${n(-1.04 * h)} ${n(0.45 * m)} ${n(-0.72 * h)}`
+  const at = (x: number, y: number) => `${n(x * m)} ${n(-y * h)}`
+  const isWater = !(fx.gives && fx.gives.wet < 0.3)
+  const foam = isWater ? '#ffffff' : hexColor(mix(fx.color, 0xffffff, 0.72))
+  const body = `M${at(-3.6, 0)}C${at(-2.6, 0.08)} ${at(-1.8, 0.72)} ${at(-0.6, 0.98)}Q${at(0.32, 1.14)} ${at(0.56, 0.7)}Q${at(0.2, 0.84)} ${at(0.04, 0.52)}Q${at(-0.04, 0.22)} ${at(0.28, 0)}Z`
+  // Blobs of foam along the crest and at the lip, the biggest where it breaks; spray flung off over it.
+  const blobs = ([[-1.5, 0.7, 4], [-1.15, 0.83, 5.5], [-0.78, 0.95, 6.5], [-0.38, 1.02, 7.5], [0.02, 1.03, 8.5], [0.36, 0.93, 8], [0.56, 0.73, 6.5], [0.5, 0.57, 4]] as const).map(([x, y, r]) => `<circle cx="${n(x * m)}" cy="${n(-y * h)}" r="${r}"/>`).join('')
+  const spray = dots(([[-1, 1.12], [-0.45, 1.3], [0.1, 1.38], [0.5, 1.2], [0.84, 0.98], [0.82, 0.6], [0.3, 1.24]] as const).map(([x, y]) => [x * m, -y * h]))
 
   return (
-    `<path d="${body}" fill="${fill}" stroke="#0c3d80" stroke-width="2" stroke-linejoin="round" opacity="0.9"/>` +
-    `<path d="${crest}" stroke="#ffffff" stroke-width="5" stroke-linecap="round" fill="none" opacity="0.85"/>`
+    `<path d="${body}" fill="${isWater ? 'url(#pd-water)' : hexColor(fx.color)}" stroke="${isWater ? '#0c3d80' : hexColor(shade(fx.color, 0.45))}" stroke-width="2" stroke-linejoin="round" opacity="0.94"/>` +
+    // The hollow under the lip in shade, and the light running up its back.
+    `<path d="M${at(0.04, 0.52)}Q${at(0.2, 0.84)} ${at(0.56, 0.7)}Q${at(0.1, 1)} ${at(-0.3, 0.66)}Q${at(-0.42, 0.3)} ${at(0.28, 0)}Q${at(-0.04, 0.22)} ${at(0.04, 0.52)}Z" fill="#04173a" opacity="0.28"/>` +
+    `<path d="M${at(-2.7, 0.14)}Q${at(-1.7, 0.5)} ${at(-0.75, 0.8)}M${at(-2.1, 0.12)}Q${at(-1.2, 0.36)} ${at(-0.5, 0.6)}M${at(-1.4, 0.1)}Q${at(-0.8, 0.22)} ${at(-0.4, 0.36)}" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity="0.38"/>` +
+    `<g fill="${foam}">${blobs}<ellipse cx="${n(0.2 * m)}" cy="-3" rx="${n(0.55 * m)}" ry="6" opacity="0.8"/></g>` +
+    `<path d="${spray}" stroke="${foam}" stroke-width="4.5" stroke-linecap="round" opacity="0.9"/>`
   )
 }
 
@@ -1660,7 +1668,7 @@ function lastingNow(fx: Effect): string {
   const fadeOut = Math.min(1, (fx.life - fx.t) / 0.25)
   const ground = (look: string, flip = false) => `<g transform="translate(${n(sx(fx.x))} ${n(sy(0))})${flip ? ' scale(-1 1)' : ''}" opacity="${n(fadeIn * fadeOut)}">${look}</g>`
   if (fx.kind === 'bolt') return `<g opacity="${n(1 - k)}">${boltLook(fx)}</g>`
-  if (fx.kind === 'quake') return `<g opacity="${n(1 - k * k)}">${quakeLook(fx)}</g>`
+  if (fx.kind === 'quake') return `<g opacity="${n(1 - k * k)}">${quakeLook(fx, false)}</g>`
   if (fx.kind === 'lift') return `<g opacity="${n(fadeIn * fadeOut)}">${liftLook(fx, false)}</g>`
   if (fx.kind === 'tornado') return ground(twisterLook(fx, false))
   if (fx.kind === 'wave') return ground(waveLook(fx), (fx.vx ?? 1) < 0)
@@ -1668,24 +1676,60 @@ function lastingNow(fx: Effect): string {
   return ''
 }
 
-/** Three spiral arms of a vortex, turned by `turn` radians (the dark eye drawn apart). */
+/** A smooth line through about where these are, from the first of them to the last. */
+function curved(pts: [number, number][]): string {
+  const last = pts.length - 1
+
+  return pts.slice(1, last).map(([x, y], i) => {
+    const [u, v] = pts[i + 2]!
+
+    return i + 2 === last ? `Q${n(x)} ${n(y)} ${n(u)} ${n(v)}` : `Q${n(x)} ${n(y)} ${n((x + u) / 2)} ${n((y + v) / 2)}`
+  }).join('')
+}
+
+/** A vortex's arms in its own frame, turned by `turn` radians: light drawn in along spirals, each arm widening to the eye. */
 function vortexArms(fx: Effect, turn: number): string {
   let out = ''
-  for (let arm = 0; arm < 3; arm++) {
-    let d = ''
-    for (let k = 0; k <= 24; k++) {
-      const t = k / 24
-      const ang = arm * ((Math.PI * 2) / 3) + t * 4.2 - turn
-      const r = (0.2 + t * 0.8) * fx.r * S
-      d += `${k ? 'L' : 'M'}${n(sx(fx.x) + Math.cos(ang) * r)} ${n(sy(fx.y) + Math.sin(ang) * r)}`
-    }
-    out += `<path d="${d}" stroke="${arm % 2 ? '#b69cff' : '#e6ecff'}" stroke-width="3" fill="none" stroke-linecap="round" opacity="0.7"/>`
+  for (let arm = 0; arm < 4; arm++) {
+    // One edge of it from the eye out to its tip, the other back, `late` radians behind.
+    const edge = (late: number) =>
+      [0, 0.12, 0.26, 0.42, 0.6, 0.8, 1].map((k): [number, number] => {
+        const ang = (arm * Math.PI) / 2 + k * 3.6 - turn - late * (1 - k)
+        const r = (0.12 + k * 0.88) * fx.r * S
+
+        return [Math.cos(ang) * r, Math.sin(ang) * r]
+      })
+    const out0 = edge(0)
+    const back = edge(1.05).reverse()
+    out += `<path d="M${n(out0[0]![0])} ${n(out0[0]![1])}${curved(out0)}${curved(back)}Z" fill="${arm % 2 ? '#9b7cff' : '#e6eaff'}" opacity="${arm % 2 ? 0.75 : 0.66}"/>`
   }
 
   return out
 }
 
-/** The banner across the sky and the status line along the ground, each shrunk to fit if it must. */
+/** What a vortex's arms turn in and round: the glow of what falls in, and its eye, black, in a ring of light. */
+function vortexEye(fx: Effect): { glow: string; eye: string } {
+  const r = 9 + 0.09 * fx.r * S
+
+  return {
+    glow: `<circle r="${n(fx.r * S)}" fill="url(#pg-7a5cff)"/>`,
+    eye: `<circle r="${n(r * 2.1)}" fill="url(#ps-2a1266)" opacity="0.9"/><circle r="${n(r)}" fill="#04030c" stroke="#e9deff" stroke-width="3.5"/>`,
+  }
+}
+
+/** How wide words may run at size 1. */
+const broad = (words: string) => Math.max(words.length * 0.56, span(words))
+
+/** Where a banner stands and how large: in the middle of the picture, or, where its left has the card, of what is right of that; over the level, where the world's own sky put it, under the bar along the top. */
+function bannerAt(words: string): { x: number; y: number; size: number; room: number } {
+  const k = view.k
+  const from = hasSky(view) ? 0 : sx(LEVEL_LEFT)
+  const room = VIEW_W - from - 40 * k
+  const size = Math.min(30 * k, room / broad(words))
+
+  return { x: (from + VIEW_W) / 2, y: Math.max(sy(9.4), 34 * k + size * 1.4), size, room }
+}
+
 /**
  * The words over the sky and the status line along the foot. `pop`: a banner
  * just gone up springs in, as far into that as it has been up (a still
@@ -1696,16 +1740,17 @@ export function wordsMarkup(g: Game, pop = false): string {
   const k = view.k
   let out = ''
   if (g.banner) {
-    const size = Math.min(30 * k, (VIEW_W - 40 * k) / (g.banner.text.length * 0.56))
-    // Over the level, where the world's own sky put it, under the bar along the top.
-    const y = Math.max(sy(9.4), 34 * k + size * 1.4)
-    const text = `<text x="${n(VIEW_W / 2)}" y="${n(y)}" font-size="${n(size)}" font-weight="800" text-anchor="middle" fill="url(#pd-gold)" stroke="#0b1026" stroke-width="${n(size / 4.5)}" stroke-linejoin="round" paint-order="stroke">${esc(g.banner.text)}</text>`
+    const { x, y, size, room } = bannerAt(g.banner.text)
+    const text = `<text x="${n(x)}" y="${n(y)}" font-size="${n(size)}" font-weight="800" text-anchor="middle" fill="url(#pd-gold)" stroke="#0b1026" stroke-width="${n(size / 4.5)}" stroke-linejoin="round" paint-order="stroke">${esc(g.banner.text)}</text>`
     const up = (g.frame - g.banner.from) * TICK_S
-    out += pop && up < BANNER_POP_S ? popIn(text, `${-Math.round(up * 1000) / 1000}s`) : text
+    // (Its words over it and under it are there from the first.)
+    const by = (words: string | undefined, dy: number, most: number, rest: string) => (words ? `<text x="${n(x)}" y="${n(y + dy * k)}" font-size="${n(Math.min(most * k, room / broad(words)))}" text-anchor="middle" stroke="#0b1026" stroke-width="${n(3.4 * k)}" stroke-linejoin="round" paint-order="stroke" ${rest}>${esc(words)}</text>` : '')
+    out += by(g.banner.over?.toUpperCase(), -size - 5, 12, 'font-weight="700" letter-spacing="3" fill="#a9b8ea"') + by(g.banner.under, 26, 15, 'fill="#ffe2a8"')
+    out += pop && up < BANNER_POP_S ? popIn(text, since(up)) : text
   }
   const st = statusLine(g, false)
   if (st.text && st.text !== g.banner?.text) {
-    const size = Math.min(14 * k, (VIEW_W - 28 * k) / (st.text.length * 0.56))
+    const size = Math.min(14 * k, (VIEW_W - 28 * k) / broad(st.text))
     const bar = Math.max(26 * k, size * 1.9)
     out +=
       `<rect x="0" y="${n(VIEW_H - bar)}" width="${VIEW_W}" height="${n(bar)}" fill="url(#pd-bar)"/><rect x="0" y="${n(VIEW_H - bar)}" width="${VIEW_W}" height="${n(1.5 * k)}" fill="#e6ecff" opacity="0.14"/>` +
@@ -1715,19 +1760,55 @@ export function wordsMarkup(g: Game, pop = false): string {
   return out
 }
 
-/** The scenery that never moves (sky, hills, ground, the launcher's post), drawn once under the frames. */
-export function backdrop(v: View = BASE_VIEW): string {
+/** Where a flight's picture has the place it is in put, by `dress`. */
+export const SCENE_MARK = '<g id="scene"/>'
+
+/** The most characters an `Svg` may have in all. */
+const SOURCE_ROOM = 131_072
+
+/** A place as it is `ms` on the clock, with its life or, for want of room, without. */
+function scene(where: Place, ms: number, alive = true): string {
+  useClock(ms)
+
+  return placeScene(where) + (alive ? placeLife(where) : '')
+}
+
+/**
+ * What lies under the frames, whole: the place, and what stands in it as
+ * `works` has it (`vector`'s, its loops still to be set), `ms` on the clock.
+ */
+export function backdrop(v: View = BASE_VIEW, where: Place = 'meadow', works = '', ms = 0): string {
   useView(v)
 
-  // Only what never moves: the backdrop is drawn once, and kept however long;
-  // what drifts and twinkles goes in every frame, made fresh at the clock.
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VIEW_W} ${VIEW_H}" width="${VIEW_W}" height="${VIEW_H}">${stillScenery()}</svg>`
+  return svgDoc(withPaints(scene(where, ms) + timed(works, ms)), true)
+}
+
+/** A flight as it was posted, with the place it is in put where it is marked. */
+export function dress(svg: string, v: View, where: Place, ms: number): string {
+  useView(v)
+  // The place's own paints with it, but for those the flight has already.
+  const put = (alive: boolean) => {
+    const under = scene(where, ms, alive)
+
+    return svg.replace(SCENE_MARK, () => under + paintsFor(under, svg + under))
+  }
+  const whole = put(true)
+
+  return whole.length <= SOURCE_ROOM ? whole : put(false)
+}
+
+/** A level's gates, machines, senses and rock as they stand, their loops marked where they begin and not yet set: the same from frame to frame until one of them changes. */
+function worksOf(g: Game): string {
+  const codes = g.machines.map(m => g.bodies.find(b => b.id === m.body)).map(b => (b ? elementCode(b) : ''))
+
+  return timeless(() => elementDefs(codes) + worksMarkup(g, b => elementLayers(b, elementCode(b))))
 }
 
 /**
  * What moves, drawn as one transparent SVG document to lie over the backdrop,
- * and what it shows in words. `arc`: false where the game module draws the
- * aim's arc itself.
+ * what it shows in words, and the `works` the backdrop under it is to have.
+ * `arc`: false where the game module draws the aim's arc itself; `fresh`: ms
+ * since the level was first shown, which fades in out of the dark.
  */
 export function vector(
   g: Game,
@@ -1735,17 +1816,21 @@ export function vector(
   arc = true,
   from: { x: number; y: number } | null = null,
   glide = 100,
-): { svg: string; alt: string } {
+  fresh = Infinity,
+): { svg: string; alt: string; works: string } {
   useView(v)
-  // Each shot's art costs its length again; past what a post holds, fewer carry it, then blocks are drawn plainer.
-  let svg = frame(g, { art: 8, particles: true, arc, from, glide })
-  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 2, particles: true, arc, from, glide })
-  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 0, particles: false, arc, from, glide })
-  if (postedLength(svg) > POST_ROOM) svg = frame(g, { art: 0, particles: false, arc, from, glide, lite: true })
+  const works = worksOf(g)
+  const room = POST_ROOM - postedLength(works)
+  // Past what a post holds, fewer drawings are shown, then blocks are drawn plainer.
+  let svg = frame(g, { art: 8, particles: true, arc, from, glide, fresh })
+  if (postedLength(svg) > room) svg = frame(g, { art: 2, particles: true, arc, from, glide, fresh })
+  if (postedLength(svg) > room) svg = frame(g, { art: 1, particles: false, arc, from, glide, fresh, lite: true })
+  if (postedLength(svg) > room) svg = frame(g, { art: 0, particles: false, arc, from, glide, fresh, lite: true })
   const st = statusLine(g, false)
 
   return {
     svg,
+    works,
     alt: `Prompt & Destroy, level ${g.level}: ${g.title}. ${bugsLeft(g)} bugs left, ${g.shots} shots, score ${g.score}. ${st.text}`,
   }
 }
@@ -1832,13 +1917,8 @@ export function forgeEmblem(busy: boolean): string {
 // The Forge at the sling: a forge circle over the pouch while it works, and
 // the thing it made popping out of it in a flash when it is done. Each frame
 // on the desktop is a new picture, whose animations would start over; so
-// every animation here begins as long ago as the work or the reveal did, and
-// a later frame takes it up exactly where the last left off.
-
-/** `e` seconds ago, `at` seconds later, as a SMIL begin. */
-function since(e: number, at = 0): string {
-  return `${Math.round((at - e) * 1000) / 1000}s`
-}
+// every animation here begins as long ago as the work or the reveal did
+// (`since`), and a later frame takes it up exactly where the last left off.
 
 /** How long the reveal of a newly made thing lasts, in seconds. */
 export const REVEAL_S = 1
@@ -1999,6 +2079,11 @@ export type Track = {
   flash: number
   /** What was at work on it each tick from `born` (engine's `elementCode`). */
   states: string[]
+  /** The tick a flier's wings failed (-1: they never did, or it has none). */
+  fell: number
+  /** Its breaks left as it appeared, and the tick it took one (-1: it took none). */
+  lives: number
+  broke: number
 }
 
 /** A round's flight: where it was each tick from the one it was fired. */
@@ -2024,7 +2109,25 @@ export type Recording = {
   ready: (Track | null)[]
   /** Where the bugs look. */
   look: { x: number; y: number } | null
+  /** The place it is in, and the rock there, which never moves. */
+  place: Place
+  land: Body[]
+  /** What the game's clock said at its first tick, in seconds: what its machines run by. */
+  clock: number
+  /** The gates, and each tick whether one's air stood still; the machines; the senses, and the tick each had felt enough (-1: never). */
+  zones: { zone: Zone; still: boolean[] }[]
+  machines: Running[]
+  sensors: { sensor: Sensor; on: number }[]
+  /** What is heard over it, each from how many ms after its first tick. */
+  cues: Sounded[]
 }
+
+/**
+ * A machine over a recording: as it was at first, its body's track, whether
+ * it ran on by its own law all the while, untouched; the tick its door began
+ * to open (-1: it did not), and each tick whether it was stopped.
+ */
+export type Running = { machine: Machine; track: Track; steady: boolean; opened: number; stops: boolean[] }
 
 /**
  * How much of a flight an animation draws: every `stride`th tick looked at
@@ -2037,6 +2140,8 @@ type AnimDetail = {
   sparks: number
   art: number
   pellets: number
+  /** At most so many rings: a quake or a loud thing makes one at every knock. */
+  rings: number
   /** Blocks and blasts drawn plainer, and what is at work on a body only the first times it comes. */
   lite?: boolean
   /** What is at work on bodies (fire, frost and the rest) not drawn at all. */
@@ -2051,15 +2156,25 @@ type AnimDetail = {
  * the picture by every quote in it, escaped; the rest of the post (its kind,
  * number, words and results) has the remainder.
  */
-const POST_ROOM = 98_000
+const POST_ROOM = 95_000
 
-/** How long `svg` is in a post: as JSON, its quotes and backslashes escaped. */
+/** A picture as it is posted: its attributes in single quotes, which JSON need not escape. */
+export function posted(svg: string): string {
+  return svg.replace(/="([^"']*)"/g, "='$1'")
+}
+
+/** One that has been posted, as it was drawn. */
+export function received(svg: string): string {
+  return svg.replace(/='([^"']*)'/g, '="$1"')
+}
+
+/** How long `svg` is in a post: as JSON, what quotes and backslashes it has left escaped. */
 export function postedLength(svg: string): number {
-  return JSON.stringify(svg).length
+  return JSON.stringify(posted(svg)).length
 }
 
 const TICK_S = TICK_MS / 1000
-/** Milliseconds of its first tick an animation starts past: its clock begins that far in. */
+/** Milliseconds an animation starts past its first tick: its clock begins that far in. */
 let skip = 0
 const at = (tick: number) => `${Math.round(tick * TICK_MS - skip) / 1000}s`
 const show = (tick: number) => `<set attributeName="visibility" to="visible" begin="${at(tick)}" fill="freeze"/>`
@@ -2077,6 +2192,9 @@ function during(from: number, until: number, inner: string): string {
 
   return `<g${from > 0 ? ' visibility="hidden"' : ''}>${from > 0 ? show(from) : ''}${until >= 0 ? hide(until) : ''}${inner}</g>`
 }
+
+/** How long a level just come to takes to fade in. */
+const DAWN_MS = 600
 
 /** How long a banner takes to spring in. */
 const BANNER_POP_S = 0.4
@@ -2155,9 +2273,9 @@ function runs<T>(list: T[]): { value: T; from: number; until: number }[] {
   return out
 }
 
-/** A fraction of an animation's span, as a key time: exact enough for a long flight's ticks. */
+/** A fraction of an animation's span, as a key time: exact enough for a long flight's ticks, and no longer than need be. */
 function frac(v: number): string {
-  return String(Math.round(v * 10000) / 10000)
+  return String(Math.round(v * 10000) / 10000).replace('0.', '.')
 }
 
 /**
@@ -2268,7 +2386,7 @@ function groundShadow(b: Body, x: number, y: number, a: number): string {
  */
 function trackShadow(tr: Track): string {
   const b = tr.body
-  if (b.kind === 'bug') return ''
+  if (b.kind === 'bug' || b.kind === 'machine') return ''
   const p = tr.poses
   const last = p.length / 3 - 1
   const end = tr.died >= 0 ? gone(tr.died) : ''
@@ -2284,12 +2402,44 @@ function trackShadow(tr: Track): string {
   return out
 }
 
-/** A body's track: placed at its first pose, then moved and turned through the rest. */
-function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean): string {
+/** The earth thrown up over what goes along under it, `r` pixels of it: a mound with a ripple running through. */
+function mound(r: number): string {
+  const w = Math.max(14, r)
+
+  return `<path d="M${n(-w)} 3Q${n(-w * 0.5)} ${n(-w * 0.55)} 0 ${n(-w * 0.6)}T${n(w)} 3Z" fill="#6b4d33" stroke="#2a1d14" stroke-width="2.2"><animateTransform attributeName="transform" type="scale" values="1 1;1.12 0.8;1 1" dur="0.3s" repeatCount="indefinite"/></path><path d="${dots([[-w * 0.4, -w * 0.2], [w * 0.1, -w * 0.36], [w * 0.5, -w * 0.12]])}" stroke="#a37b54" stroke-width="3.4" stroke-linecap="round"/>`
+}
+
+/**
+ * A drawing facing the way its body goes: drawn once, and mirrored from tick
+ * to tick as it turns about ('m'), and out of sight while it is under the
+ * ground ('u').
+ */
+function facing(ways: { value: string; from: number }[], born: number, own: string): string {
+  let way = ''
+  const looks = ways.map(w => (way = w.value === 'u' ? way : w.value))
+  const turns = ways.map((w, i) => ({ from: w.from, to: looks[i]! })).filter((_, i) => i === 0 || looks[i] !== looks[i - 1])
+  const flip = (to: string) => (to ? '-1 1' : '1 1')
+  const span = turns[turns.length - 1]!.from + 1
+  const turning =
+    turns.length < 2
+      ? ''
+      : `<animateTransform attributeName="transform" type="scale" calcMode="discrete" values="${turns.map(t => flip(t.to)).join(';')}" keyTimes="${turns.map(t => frac(t.from / span)).join(';')}" begin="${at(born)}" dur="${Math.round(span * TICK_MS) / 1000}s" fill="freeze"/>`
+  const seen = ways
+    .map((w, i) => ((w.value === 'u') === (i > 0 && ways[i - 1]!.value === 'u') ? '' : `<set attributeName="display" to="${w.value === 'u' ? 'none' : 'inline'}" begin="${at(born + w.from)}" fill="freeze"/>`))
+    .join('')
+  const mirrored = turning || turns[0]!.to ? `<g transform="scale(${flip(turns[0]!.to)})">${turning}${own}</g>` : own
+
+  return seen ? `<g>${seen}${mirrored}</g>` : mirrored
+}
+
+/** A body's track: placed at its first pose, then moved and turned through the rest. `worn`: what it looks like, where that is no body's own look (a machine's). */
+function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean, worn = ''): string {
   const p = tr.poses
   const X = (i: number) => sx(p[3 * i]!)
   const Y = (i: number) => sy(p[3 * i + 1]!)
   const D = (i: number) => (-p[3 * i + 2]! * 180) / Math.PI
+  // To the whole pixel, where its keys may stray further than one from where it was.
+  const round = detail.tol < 1.4 ? n : (v: number) => String(Math.round(v))
   let move = ''
   let turn = ''
   const moving = motion(tr)
@@ -2305,28 +2455,44 @@ function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean
     const turns = ticks.some(i => Math.abs(D(i) - D(from)) >= 0.05)
     if (moves) {
       const keys = keysFor(ticks, i => [X(i), Y(i)], detail.tol)
-      move = `<animateTransform attributeName="transform" type="translate" ${keyed(keys, from, span, i => `${n(X(i))} ${n(Y(i))}`)}begin="${begin}" dur="${dur}" fill="freeze"/>`
+      move = `<animateTransform attributeName="transform" type="translate" ${keyed(keys, from, span, i => `${round(X(i))} ${round(Y(i))}`)}begin="${begin}" dur="${dur}" fill="freeze"/>`
     }
     if (turns) {
       // As far round as moves its rim the same fraction of a pixel.
       const rim = Math.max(4, tr.body.r * S)
       const keys = keysFor(ticks, i => [D(i)], Math.min(3 * detail.tol, ((detail.tol * 1.3) / rim) * (180 / Math.PI)))
-      turn = `<animateTransform attributeName="transform" type="rotate" ${keyed(keys, from, span, i => n(D(i)))}begin="${begin}" dur="${dur}" fill="freeze"/>`
+      turn = `<animateTransform attributeName="transform" type="rotate" ${keyed(keys, from, span, i => round(D(i)))}begin="${begin}" dur="${dur}" fill="freeze"/>`
     }
   }
 
   const b = tr.body
-  let look = ''
+  let look = worn
   let near = ''
-  if (b.kind === 'block') {
+  if (b.kind === 'machine') {
+    // (Its look came with it.)
+  } else if (b.kind === 'block') {
     // Each stage of its damage from the tick it reached it: pits under cracks. Drawn plainer, none.
     const pits = eatenMarks(b)
     const dents = damageMarks(b)
     const marks = detail.lite ? '' : tr.eaten.map((t, k) => (t < 0 ? '' : during(t, -1, pits[k]!))).join('') + tr.cracked.map((t, k) => (t < 0 ? '' : during(t, -1, dents[k]!))).join('')
     look = blockLook(b, marks, detail.lite)
   } else if (b.kind === 'bug') {
-    look = bugLook({ ...b, x: p[0]!, y: p[1]!, a: p[2]! }, rec.look)
-    near += BUG_SHADOW
+    // A flier's wings beat until they fail, and droop from then; a big one's pips go out as it takes its breaks.
+    const pose = { ...b, x: p[0]!, y: p[1]!, a: p[2]! }
+    const turns = [...new Set([0, tr.fell, tr.broke].filter(t => t >= 0))].sort((u, v) => u - v)
+    look = turns
+      .map((from, i) => {
+        const lives = tr.broke >= 0 && (i === 0 || from < tr.broke) ? tr.lives : b.lives
+        const fallen = tr.fell >= 0 && from >= tr.fell
+        const until = turns[i + 1]
+
+        return during(i ? tr.born + from : 0, until === undefined ? -1 : tr.born + until, bugLook({ ...pose, lives }, rec.look, fallen))
+      })
+      .join('')
+    // Its shadow at its feet; a flier's only once it has fallen.
+    const flier = (b.kin?.fly ?? 0) > 0
+    if (!flier) near += kinShadow({ ...b, lift: 0 })
+    else if (tr.fell >= 0) near += during(tr.born + tr.fell, -1, kinShadow({ ...b, lift: 0 }))
   } else {
     look = shotLook(b.spec, b, b.color, b.scale, art && !b.shard)
     for (const j of rec.joints) {
@@ -2338,6 +2504,15 @@ function trackMarkup(rec: Recording, tr: Track, detail: AnimDetail, art: boolean
         -1,
         `<circle cx="${n(jx)}" cy="${n(jy)}" r="6" fill="#9be564" stroke="#4f8a2a" stroke-width="1.5"/><circle cx="${n(jx + 3)}" cy="${n(jy + 7)}" r="2.6" fill="#9be564"/>`,
       )
+    }
+    // About on its own, it looks the way it goes; under the ground there is only the earth it throws up.
+    const ways = runs(tr.states.map(s => (s.includes('u') ? 'u' : s.includes('m') ? 'm' : '')))
+    if (ways.length > 1 || ways[0]?.value) {
+      look = facing(ways, tr.born, look)
+      near += ways
+        .filter(w => w.value === 'u')
+        .map(w => during(w.from <= 0 ? 0 : tr.born + w.from, w.until < 0 ? -1 : tr.born + w.until, `<g transform="translate(0 ${n(-(b.r + 0.15) * S)})">${mound(b.r * S)}</g>`))
+        .join('')
     }
     // Unturned with the shot: a magnet's field, and the glow while its ability is ready.
     if (b.spec?.traits.includes('magnetic') && !b.shard) {
@@ -2455,6 +2630,8 @@ function sparkMarkup(s0: Spark): string {
     look =
       `<g opacity="0">${fade('1;1;1;0')}<rect x="${n(-w / 2)}" y="${n(-h / 2)}" width="${n(w)}" height="${n(h)}" rx="1" fill="${hexColor(s0.color)}" stroke="#1b1b2b" stroke-width="0.8">` +
       `<animateTransform attributeName="transform" type="rotate" values="0;${turn}" ${time}/></rect></g>`
+  } else if (s0.kind === 'heart' || s0.kind === 'fright') {
+    look = `<path d="${feeling(s0)}" fill="${hexColor(s0.color)}" stroke="#2a1020" stroke-width="1.2" paint-order="stroke" opacity="0">${fade('0;1;1;0')}</path>`
   } else {
     const r = Math.max(1.1, s0.size * S * 0.6) * GLOW
     look = `<circle r="${n(r)}" fill="${tinted('k', s0.color)}" opacity="0">${fade(`${n(Math.min(1, s0.life * 2.2))};0`)}</circle>`
@@ -2519,7 +2696,7 @@ function effectMarkup(born: number, fx: Effect, lite = false): string {
     return (
       `<g transform="translate(${cx} ${cy})"><g opacity="0">` +
       `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.6;1" begin="${begin}" dur="${dur}" fill="freeze"/>` +
-      `<animateTransform attributeName="transform" type="translate" values="0 0;0 -48" begin="${begin}" dur="${dur}" fill="freeze"/>` +
+      `<animateTransform attributeName="transform" type="translate" values="0 0;0 ${-RISE * S}" begin="${begin}" dur="${dur}" fill="freeze"/>` +
       `${scoreText(fx.text ?? '', fx.color)}</g></g>`
     )
   }
@@ -2536,7 +2713,7 @@ function effectMarkup(born: number, fx: Effect, lite = false): string {
   const seen = (values: string, keyTimes: string, look: string) =>
     `<g opacity="0"><animate attributeName="opacity" values="${values}" keyTimes="${keyTimes}" begin="${begin}" dur="${dur}" fill="freeze"/>${look}</g>`
   if (fx.kind === 'bolt') return seen('1;0.35;1;0', '0;0.25;0.45;1', boltLook(fx))
-  if (fx.kind === 'quake') return seen('1;1;0', '0;0.6;1', quakeLook(fx))
+  if (fx.kind === 'quake') return seen('1;1;0', '0;0.6;1', quakeLook(fx, true))
   if (fx.kind === 'lift') return seen('0;1;1;0', '0;0.12;0.8;1', liftLook(fx, true))
   if (fx.kind === 'tornado' || fx.kind === 'wave') {
     // Sweeping along the ground at its speed for what is left of it.
@@ -2550,11 +2727,11 @@ function effectMarkup(born: number, fx: Effect, lite = false): string {
     )
   }
   if (fx.kind !== 'vortex') return ''
+  const { glow, eye } = vortexEye(fx)
 
   return (
-    `<g opacity="0"><animate attributeName="opacity" values="1;1;0" keyTimes="0;${n(Math.max(0, Math.min(0.9, (0.6 - done) / (1 - done))))};1" begin="${begin}" dur="${dur}" fill="freeze"/>` +
-    `<g>${vortexArms(fx, 0)}<animateTransform attributeName="transform" type="rotate" from="0 ${cx} ${cy}" to="-360 ${cx} ${cy}" begin="${begin}" dur="0.9s" repeatCount="indefinite"/></g>` +
-    `<circle cx="${cx}" cy="${cy}" r="18" fill="#05060f" opacity="0.75"/></g>`
+    `<g transform="translate(${cx} ${cy})"><g opacity="0"><animate attributeName="opacity" values="1;1;0" keyTimes="0;${n(Math.max(0, Math.min(0.9, (0.6 - done) / (1 - done))))};1" begin="${begin}" dur="${dur}" fill="freeze"/>` +
+    `${glow}<g>${vortexArms(fx, 0)}<animateTransform attributeName="transform" type="rotate" from="0" to="-360" begin="${begin}" dur="0.9s" repeatCount="indefinite"/></g>${eye}</g></g>`
   )
 }
 
@@ -2596,22 +2773,85 @@ function pathMarkup(rec: Recording): string {
   return out
 }
 
+/** A machine that was stopped, or opened, or caught something, as it was tick by tick. */
+function runningMarkup(rec: Recording, r: Running, sense: SensorKind | null, detail: AnimDetail): string {
+  const m = r.machine
+  const tr = r.track
+  const b = tr.body
+  // What of its look changes: whether it runs (a belt, a fan), and its lamp once it opens.
+  const looks = m.kind === 'belt' || m.kind === 'fan' ? runs(r.stops).map(o => during(o.from, o.until, machineLook(m, b, !o.value))) : r.opened > 0 ? [during(0, r.opened, machineLook(m, b, true, sense, false)), during(r.opened, -1, machineLook(m, b, true, sense, true))] : [machineLook(m, b, true, sense, r.opened === 0)]
+  let rods = ''
+  if (m.kind === 'press') {
+    const foot = (i: number) => sy(tr.poses[3 * i + 1]! + b.hh * 0.6)
+    const last = tr.poses.length / 3 - 1
+    const ticks: number[] = []
+    for (let i = 0; i < last; i += detail.stride) ticks.push(i)
+    ticks.push(last)
+    const keys = keysFor(ticks, i => [foot(i)], detail.tol)
+    const move = last > 0 ? `<animate attributeName="y2" ${keyed(keys, 0, last, i => n(foot(i)))}begin="${at(tr.born)}" dur="${Math.round(last * TICK_MS) / 1000}s" fill="freeze"/>` : ''
+    rods = during(tr.born, tr.died, pressRods(m, b, tr.poses[1]!, move))
+  }
+
+  return rods + trackMarkup(rec, tr, detail, false, looks.join(''))
+}
+
+/** What stands and acts in a recorded level: what of it is under what flies, and what over it. */
+function worksRecorded(rec: Recording, detail: AnimDetail): { under: string; over: string } {
+  const zones = rec.zones.map(z => z.zone)
+  let under = rec.zones
+    .map(({ zone, still }) =>
+      zone.kind !== 'wind'
+        ? zoneUnder(zone, zones)
+        : runs(still)
+            .filter(r => !r.value)
+            .map(r => during(r.from, r.until, draught(zone)))
+            .join(''),
+    )
+    .join('')
+  // Off until the tick it had felt enough, on from then.
+  const lit = (on: number, look: (on: boolean) => string) => (on === 0 ? look(true) : on < 0 ? look(false) : during(0, on, look(false)) + during(on, -1, look(true)))
+  for (const o of rec.sensors) {
+    const m = rec.machines.find(r => r.machine.id === o.sensor.door)?.machine
+    if (m) under += lit(o.on, on => cable(o.sensor, m, on))
+  }
+  under += rec.machines.map(r => machineUnder(r.machine)).join('')
+  const from = (period: number, shift: number) => begin(rec.clock * 1000 + skip, period, shift)
+  for (const r of rec.machines) {
+    const sense = rec.sensors.find(o => o.sensor.door === r.machine.id)?.sensor.kind ?? null
+    const b = r.track.body
+    under += r.steady ? machineLoop(r.machine, b, machineLook(r.machine, b, true, sense, r.opened === 0), '', from) : runningMarkup(rec, r, sense, detail)
+  }
+  under += rec.land.map(b => rockLook(b, rec.place)).join('')
+  under += rec.sensors.map(o => lit(o.on, on => sensorLook(o.sensor, on))).join('')
+
+  return { under, over: detail.plain ? '' : zones.map(z => zoneOver(z, zones)).join('') }
+}
+
 function animate(rec: Recording, detail: AnimDetail): string {
+  const works = worksRecorded(rec, detail)
+  const shots = rec.tracks.filter(t => t.body.kind === 'shot' && !t.body.shard)
+  const drawn = artDefs(shots.map(t => t.body.spec).reverse(), detail.art)
+  const fell = new Map(rec.tracks.map(t => [t.body, t.fell]))
   const parts: string[] = [
     `<g>${shakes(rec)}`,
-    drawScenery(),
+    SCENE_MARK,
+    works.under,
     drawEmptyBand(),
+    drawn.defs,
     elementDefs(detail.plain ? [] : rec.tracks.flatMap(t => t.states)),
-    bugDefs(rec.tracks.some(t => t.body.kind === 'bug')),
+    bugDefs(
+      rec.tracks.map(t => t.body),
+      // Beating until its wings fail, if they do, and drooping from then on.
+      b => (fell.get(b)! < 0 ? [false] : fell.get(b) === 0 ? [true] : [false, true]),
+    ),
     rec.tracks.map(trackShadow).join(''),
     pathMarkup(rec),
   ]
-  let artLeft = detail.art
   for (const tr of rec.tracks) {
-    const art = tr.body.kind === 'shot' && artLeft > 0 && !!tr.body.spec?.art
-    if (art) artLeft--
-    parts.push(trackMarkup(rec, tr, detail, art))
+    if (tr.body.kind === 'machine') continue
+    parts.push(trackMarkup(rec, tr, detail, !!tr.body.spec && drawn.has.has(tr.body.spec.art)))
   }
+  parts.push(works.over)
   // Past the budget, an even share of the rounds, and of the sparks.
   const share = rec.pellets.length > detail.pellets ? rec.pellets.length / Math.max(1, detail.pellets) : 1
   if (detail.pellets > 0) {
@@ -2619,7 +2859,13 @@ function animate(rec: Recording, detail: AnimDetail): string {
     parts.push(rounds.defs)
     for (let i = 0; i < rec.pellets.length; i += share) parts.push(pelletMarkup(rec.pellets[Math.floor(i)]!, detail.stride, detail.tol, rounds.ids))
   }
-  if (detail.effects !== false) for (const e of rec.effects) parts.push(effectMarkup(e.born, e.fx, detail.lite))
+  if (detail.effects !== false) {
+    // The same of the rings, and of the rest each one.
+    const rings = rec.effects.filter(e => e.fx.kind === 'ring')
+    const each = rings.length / Math.max(1, detail.rings)
+    const some = rings.length > detail.rings ? new Set(Array.from({ length: detail.rings }, (_, i) => rings[Math.floor(i * each)]!)) : null
+    for (const e of rec.effects) if (!some || e.fx.kind !== 'ring' || some.has(e)) parts.push(effectMarkup(e.born, e.fx, detail.lite))
+  }
   // Past the budget, an even share of the sparks.
   const step = rec.sparks.length > detail.sparks ? rec.sparks.length / Math.max(1, detail.sparks) : 1
   if (detail.sparks > 0) for (let i = 0; i < rec.sparks.length; i += step) parts.push(sparkMarkup(rec.sparks[Math.floor(i)]!))
@@ -2630,13 +2876,13 @@ function animate(rec: Recording, detail: AnimDetail): string {
 }
 
 /**
- * A recorded flight as one SVG animation, scenery and all, within what a post
- * can carry; `from` ms into its first tick when it starts, to take over from
+ * A recorded flight as one SVG animation, the place it is in marked for
+ * `dress` to put there, within what a post can carry; `from` ms into its first tick when it starts, to take over from
  * a flight on screen between two of its ticks.
  */
 export function animation(rec: Recording, v: View = BASE_VIEW, from = 0): string {
   useView(v)
-  skip = Math.max(0, Math.min(TICK_MS, from))
+  skip = Math.max(0, from)
   // Each rung gives up less than the next. Particles, rounds and drawings go
   // first; then the keys are let stray a little further from the flight,
   // which keeps every one the motion needs; only then are ticks skipped.
@@ -2645,18 +2891,18 @@ export function animation(rec: Recording, v: View = BASE_VIEW, from = 0): string
   // last, a flight with more going on than any post holds keeps only a key
   // a second, rather than not be sent at all.
   const details: AnimDetail[] = [
-    { stride: 1, tol: 0.6, sparks: 120, art: 8, pellets: 200 },
-    { stride: 1, tol: 0.6, sparks: 60, art: 6, pellets: 100 },
-    { stride: 1, tol: 0.8, sparks: 30, art: 4, pellets: 50 },
-    { stride: 1, tol: 1.4, sparks: 15, art: 3, pellets: 30 },
-    { stride: 1, tol: 2.5, sparks: 0, art: 2, pellets: 20 },
-    { stride: 2, tol: 4, sparks: 0, art: 1, pellets: 12 },
-    { stride: 2, tol: 4, sparks: 0, art: 1, pellets: 12, lite: true },
-    { stride: 4, tol: 6, sparks: 0, art: 0, pellets: 8, lite: true },
-    { stride: 6, tol: 8, sparks: 0, art: 0, pellets: 4, lite: true },
-    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, lite: true, plain: true },
-    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, lite: true, plain: true, effects: false },
-    { stride: 25, tol: 20, sparks: 0, art: 0, pellets: 0, lite: true, plain: true, effects: false },
+    { stride: 1, tol: 0.6, sparks: 120, art: 8, pellets: 200, rings: 90 },
+    { stride: 1, tol: 0.6, sparks: 60, art: 6, pellets: 100, rings: 60 },
+    { stride: 1, tol: 0.8, sparks: 30, art: 4, pellets: 50, rings: 40 },
+    { stride: 1, tol: 1.4, sparks: 20, art: 3, pellets: 30, rings: 30 },
+    { stride: 1, tol: 2.5, sparks: 10, art: 2, pellets: 20, rings: 20 },
+    { stride: 1, tol: 2.5, sparks: 0, art: 2, pellets: 16, rings: 12, lite: true },
+    { stride: 2, tol: 4, sparks: 0, art: 1, pellets: 12, rings: 8, lite: true },
+    { stride: 4, tol: 6, sparks: 0, art: 1, pellets: 8, rings: 4, lite: true },
+    { stride: 6, tol: 8, sparks: 0, art: 1, pellets: 4, rings: 2, lite: true },
+    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, rings: 0, lite: true, plain: true },
+    { stride: 8, tol: 10, sparks: 0, art: 0, pellets: 0, rings: 0, lite: true, plain: true, effects: false },
+    { stride: 25, tol: 20, sparks: 0, art: 0, pellets: 0, rings: 0, lite: true, plain: true, effects: false },
   ]
   let svg = ''
   for (const d of details) {

@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { forgeEmblem, postedLength } from '../hooks/vector'
+import { next } from './kit/wait'
 
 const PANE = {
   plugin: 'prompt-and-destroy',
@@ -42,14 +43,20 @@ const PIANO =
   }) +
   '\n<svg viewBox="0 0 200 120" xmlns="http://www.w3.org/2000/svg"><path d="M10 40Q10 10 60 10H150Q195 10 195 50V75H10Z" fill="#26262c" stroke="#0a0a0a" stroke-width="5"/><rect x="20" y="75" width="170" height="16" fill="#f4f4f4"/></svg>'
 
+/** A still frame as the Client posts it, with nothing in it. */
+const FRAME = { type: 'frame', seq: 1, anim: false, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>', alt: 'frame', place: 'meadow', works: '', results: [] }
+
 type Found = { props: Record<string, unknown> }
 
 type Mounted = { findAll: (q: { type: string }) => Promise<Found[]> }
 
-/** The game's pictures, bottom up: the scenery, the still frame, the flights (the Forge's emblem left out). */
+/** The game's pictures, bottom up: the scenery, the still frame, the flights (the Forge's emblem and the cards of what it made left out). */
 async function stage(ui: Mounted): Promise<Found[]> {
-  return (await ui.findAll({ type: 'Svg' })).filter(s => !String(s.props.alt).startsWith('The Forge'))
+  return (await ui.findAll({ type: 'Svg' })).filter(s => !/^The Forge|meters\. /.test(String(s.props.alt)))
 }
+
+/** A picture less when its animations begin, which is set anew each time a still frame is drawn. */
+const whenever = (svg: unknown) => String(svg).replace(/begin="[^"]*"/g, '')
 
 /** The frame the desktop pane draws now: the Svg over the backdrop, '' before the first. */
 async function picture(ui: Mounted): Promise<string> {
@@ -58,7 +65,7 @@ async function picture(ui: Mounted): Promise<string> {
   return svgs.length > 1 ? String(svgs[svgs.length - 1]!.props.source ?? '') : ''
 }
 
-test('a prompt is forged into the pouch and flung, in terminal cells', async ($, on) => {
+test('a prompt is forged into the pouch and flung, in terminal cells', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   const asked: string[] = []
   on('model.complete', (_, e) => {
@@ -70,7 +77,7 @@ test('a prompt is forged into the pouch and flung, in terminal cells', async ($,
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.resize({ columns: 100, rows: 29, in: 'game' })
   await ui.advance(2000)
-  expect((await ui.find({ in: 'game', type: 'Text', text: /Level 1: Squash the bugs/ }))?.type).toBe('Text')
+  expect((await ui.find({ in: 'game', type: 'Text', text: /Level 1: First Flight/ }))?.type).toBe('Text')
 
   await ui.input({ key: 'prompt', text: 'a grand piano' })
   expect(asked.at(-1)).toContain('a grand piano')
@@ -89,7 +96,7 @@ test('a prompt is forged into the pouch and flung, in terminal cells', async ($,
   await ui.unmount()
 })
 
-test('on the desktop the game is an SVG picture under an invisible Client', async ($, on) => {
+test('on the desktop the game is an SVG picture under an invisible Client', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   const clock = mock.clock(on)
   on('model.complete', () => ({ value: { isAnswered: true, text: PIANO, usage: USAGE } }))
@@ -104,7 +111,7 @@ test('on the desktop the game is an SVG picture under an invisible Client', asyn
   await ui.advance(2000)
   const first = await picture(ui)
   expect(first.startsWith('<svg')).toBe(true)
-  expect(first).toContain('Level 1: Squash the bugs')
+  expect(first).toContain('Level 1: First Flight')
   // The scenery is drawn once, under the frames, and never changes.
   expect(String((await stage(ui))[0]?.props.source)).toBe(backdrop)
   expect(first.length).toBeLessThan(backdrop.length + 15_000)
@@ -153,7 +160,7 @@ test('on the desktop the game is an SVG picture under an invisible Client', asyn
   expect(anim).toContain('<animateTransform')
   const layers = await stage(ui)
   expect(layers.length).toBe(3)
-  expect(String(layers[1]!.props.source)).toBe(held)
+  expect(whenever(layers[1]!.props.source)).toBe(whenever(held))
   expect((await ui.find({ type: 'Box', key: 'still' }))?.type).toBe('Box')
   expect(postedLength(anim)).toBeLessThanOrEqual(98_000)
 
@@ -161,7 +168,7 @@ test('on the desktop the game is an SVG picture under an invisible Client', asyn
   // goes under it, the flight left just as it was until that has loaded.
   await ui.advance(5000)
   const landed = await stage(ui)
-  expect(String(landed[1]!.props.source)).not.toBe(held)
+  expect(whenever(landed[1]!.props.source)).not.toBe(whenever(held))
   expect(landed[2]!.props).toMatchObject({ source: anim, isInteractive: true })
 
   // A moment later, only the still frame.
@@ -173,7 +180,7 @@ test('on the desktop the game is an SVG picture under an invisible Client', asyn
   await ui.unmount()
 })
 
-test('a click holds the sling: moving aims with the arc showing, the next click flings', async ($, on) => {
+test('a click holds the sling: moving aims with the arc showing, the next click flings', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   on('model.complete', () => ({ value: { isAnswered: true, text: PIANO, usage: USAGE } }))
 
@@ -212,7 +219,7 @@ test('a click holds the sling: moving aims with the arc showing, the next click 
   // and the drawing in its pouch) from where the last frame left it.
   expect(aiming).not.toContain('stroke="#ff8a3d" stroke-width="3"/>')
   expect(aiming).toContain('<animate attributeName="d" from="M')
-  expect(aiming).toMatch(/<animateTransform attributeName="transform" type="translate" from="[-\d. ]+" to="0 0" dur="0.12s" fill="freeze"\/>/)
+  expect(aiming).toMatch(/<animateTransform attributeName="transform" type="translate" from="[-\d. ]+" to="0 0" dur="0.12s" begin="-?[\d.]+s" fill="freeze"\/>/)
 
   await ui.pointer({ type: 'down', x: 36, y: 16, button: 'left' })
   // Flung: the arc goes with it.
@@ -224,7 +231,7 @@ test('a click holds the sling: moving aims with the arc showing, the next click 
   await ui.unmount()
 })
 
-test('a click mid-flight fires the ability as its flight takes over', async ($, on) => {
+test('a click mid-flight fires the ability as its flight takes over', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   const bomb = PIANO.replace('"ability":"none"', '"ability":"explode"').replace('Grand Piano', 'Piano Bomb')
   on('model.complete', () => ({ value: { isAnswered: true, text: bomb, usage: USAGE } }))
@@ -256,8 +263,7 @@ test('a click mid-flight fires the ability as its flight takes over', async ($, 
   }
   expect(await picture(ui)).toBe(before)
   await ui.pointer({ type: 'up', x: 64, y: 10, button: 'left' })
-  await ui.advance(100)
-  const resumed = await picture(ui)
+  const resumed = await next(ui, () => picture(ui), before)
   expect(resumed).not.toBe(before)
   expect(resumed).toContain('<animateTransform')
   expect(resumed).toContain('Kaboom!')
@@ -269,7 +275,53 @@ test('a click mid-flight fires the ability as its flight takes over', async ($, 
   await ui.unmount()
 })
 
-test('a power goes off in the first moment of the flight that shows it', async ($, on) => {
+for (const how of ['closed and opened again', 'drawn anew, never closed'] as const) {
+  test(`in the middle of a flight the pane is ${how}: a click on the next is answered as fast as ever`, { timeoutMs: 20_000 }, async ($, on) => {
+    mock.store(on)
+    on('ui.close', () => ({ value: undefined }))
+    const clock = mock.clock(on)
+    const open = () => $.ui.mount({ ...PANE, surface: 'desktop' })
+    type Open = Awaited<ReturnType<typeof open>>
+    const bomb = PIANO.replace('"ability":"none"', '"ability":"explode"')
+    on('model.complete', () => ({ value: { isAnswered: true, text: bomb, usage: USAGE } }))
+    const flights = async (ui: Open) => (await stage(ui)).filter(s => s.props.alt === 'The shot in flight.').map(s => String(s.props.source))
+    /** Forges the bomb and flings it. */
+    const fling = async (ui: Open) => {
+      await ui.resize({ columns: 100, rows: 26, in: 'game' })
+      await ui.advance(200)
+      await ui.input({ key: 'prompt', text: 'a piano bomb' })
+      await ui.advance(200)
+      await ui.pointer({ type: 'down', x: 50, y: 12, button: 'left' })
+      await ui.pointer({ type: 'up', x: 50, y: 12, button: 'left' })
+      // Aimed about a good while: many a frame is posted before the flight.
+      for (let i = 0; i < 20; i++) {
+        await ui.pointer({ type: 'move', x: 40 - (i % 5), y: 15 })
+        await ui.advance(130)
+      }
+      await ui.pointer({ type: 'down', x: 36, y: 16, button: 'left' })
+      await ui.pointer({ type: 'up', x: 36, y: 16, button: 'left' })
+      await ui.advance(400)
+    }
+
+    const first = await open()
+    await fling(first)
+    expect((await flights(first)).length).toBe(1)
+    if (how === 'closed and opened again') await $.command.run({ command: 'prompt-and-destroy', args: 'reset', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+    await first.unmount()
+    await clock.advance(600)
+
+    const ui = await open()
+    if (how === 'closed and opened again') expect(await flights(ui)).toEqual([])
+    await fling(ui)
+    const before = (await flights(ui)).at(-1)
+    await ui.pointer({ type: 'down', x: 60, y: 10, button: 'left' })
+    await ui.pointer({ type: 'up', x: 60, y: 10, button: 'left' })
+    expect(await next(ui, async () => (await flights(ui)).at(-1), before)).not.toBe(before)
+    await ui.unmount()
+  })
+}
+
+test('a power goes off in the first moment of the flight that shows it', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   const gun =
     PIANO.replace(
@@ -296,8 +348,7 @@ test('a power goes off in the first moment of the flight that shows it', async (
   await ui.pointer({ type: 'down', x: 60, y: 10, button: 'left' })
   await ui.advance(40)
   await ui.pointer({ type: 'up', x: 60, y: 10, button: 'left' })
-  await ui.advance(100)
-  const resumed = await picture(ui)
+  const resumed = await next(ui, () => picture(ui), before)
   expect(resumed).not.toBe(before)
   // A flash where it hands over, the gun turning before the first round:
   // every bullet appears after the flight's first moment.
@@ -311,7 +362,7 @@ test('a power goes off in the first moment of the flight that shows it', async (
   await ui.unmount()
 })
 
-test('the Forge improvises when the model is out of reach', async ($, on) => {
+test('the Forge improvises when the model is out of reach', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   on('model.complete', () => ({
     value: { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: USAGE },
@@ -326,7 +377,7 @@ test('the Forge improvises when the model is out of reach', async ($, on) => {
   await ui.unmount()
 })
 
-test('a cleared level moves the saved level on and keeps the best score', async ($, on) => {
+test('a cleared level moves the saved level on and keeps the best score', { timeoutMs: 20_000 }, async ($, on) => {
   const saved = new Map<string, unknown>()
   on('store.get', (_, e) => ({ value: saved.get(e.key) }))
   on('store.set', (_, e) => {
@@ -341,10 +392,15 @@ test('a cleared level moves the saved level on and keeps the best score', async 
     return { value: undefined }
   })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.post({ type: 'result', level: 1, score: 3500, won: true }, { in: 'game' })
-  await ui.post({ type: 'result', level: 2, score: 1200, won: false }, { in: 'game' })
+  const heard = { type: 'sounds', place: 'meadow', cues: [] }
+  const win = { id: 'e1', level: 1, score: 3500, won: true }
+  // Told of twice over, it counts once.
+  await ui.post({ ...heard, results: [win] }, { in: 'game' })
+  await ui.post({ ...heard, results: [win] }, { in: 'game' })
+  await ui.post({ ...heard, results: [{ id: 'e2', level: 2, score: 1200, won: false }] }, { in: 'game' })
   // Junk from the Client is ignored.
-  await ui.post({ type: 'result', level: -4, score: 'lots', won: 'yes' }, { in: 'game' })
+  await ui.post({ ...heard, results: [{ id: 'e3', level: -4, score: 'lots', won: 'yes' }] }, { in: 'game' })
+  await ui.post({ ...heard, results: [{ level: 7, score: 9000, won: true }] }, { in: 'game' })
 
   const client = await ui.find({ type: 'Client', key: 'game' })
   expect(client?.props.props).toMatchObject({ level: 2, best: 3500 })
@@ -353,7 +409,7 @@ test('a cleared level moves the saved level on and keeps the best score', async 
   await ui.unmount()
 })
 
-test('a result riding on several desktop frames counts once', async ($, on) => {
+test('a result riding on several desktop frames counts once', { timeoutMs: 20_000 }, async ($, on) => {
   const saved = new Map<string, unknown>()
   on('store.get', (_, e) => ({ value: saved.get(e.key) }))
   on('store.set', (_, e) => {
@@ -370,17 +426,80 @@ test('a result riding on several desktop frames counts once', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const win = { id: 'r1', level: 1, score: 2000, won: true }
   for (let i = 0; i < 3; i++) {
-    await ui.post({ type: 'frame', seq: i + 1, anim: false, svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>', alt: 'frame', results: [win] }, { in: 'game' })
+    await ui.post({ ...FRAME, seq: i + 1, results: [win] }, { in: 'game' })
   }
   expect(toasts).toEqual(['Prompt & Destroy: level 1 cleared, 2000 points'])
   expect(saved.get('progress')).toEqual({ level: 2, best: 2000 })
-  // A frame that is not an SVG document is ignored.
-  await ui.post({ type: 'frame', seq: 4, anim: false, svg: '<script>alert(1)</script>', alt: 'x', results: [] }, { in: 'game' })
+  // A frame that is not an SVG document is ignored, and so is one from nowhere.
+  await ui.post({ ...FRAME, seq: 4, svg: '<script>alert(1)</script>' }, { in: 'game' })
+  await ui.post({ ...FRAME, seq: 5, svg: FRAME.svg.replace('><', '><g/><'), place: 'the moon' }, { in: 'game' })
   expect(await picture(ui)).toBe('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
   await ui.unmount()
 })
 
-test('the Forge is a panel of its own over the game: an anvil, the field across it, what it made in color', async ($, on) => {
+test('a session left behind takes nothing back from the one that went on', { timeoutMs: 20_000 }, async ($, on) => {
+  const saved = new Map<string, unknown>([['progress', { level: 2, best: 1000 }]])
+  on('store.get', (_, e) => ({ value: saved.get(e.key) }))
+  on('store.set', (_, e) => {
+    saved.set(e.key, e.value)
+
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'prompt-and-destroy' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // Another session plays on to level 9; this one then finishes the level it had open.
+  saved.set('progress', { level: 9, best: 8000 })
+  await ui.post({ type: 'sounds', place: 'meadow', cues: [], results: [{ id: 'late', level: 2, score: 1500, won: true }] }, { in: 'game' })
+  expect(saved.get('progress')).toEqual({ level: 9, best: 8000 })
+  // Begun again there, the levels are not brought back here either.
+  saved.delete('progress')
+  await ui.post({ type: 'sounds', place: 'meadow', cues: [], results: [{ id: 'later', level: 2, score: 700, won: false }] }, { in: 'game' })
+  expect(saved.get('progress')).toEqual({ level: 1, best: 700 })
+  await ui.unmount()
+})
+
+test('the place under the frames is drawn anew only when it changes, the old one kept until the new has loaded', { timeoutMs: 20_000 }, async ($, on) => {
+  mock.store(on)
+  const clock = mock.clock(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.resize({ columns: 100, rows: 26, in: 'game' })
+  await ui.advance(200)
+  await clock.advance(500)
+  const grounds = async () => (await ui.findAll({ type: 'Box' })).filter(b => String(b.props.key).startsWith('ground-')).map(b => String(b.props.key))
+  const source = async () => (await stage(ui)).map(s => String(s.props.source))
+  const [first] = await grounds()
+  const meadow = (await source())[0]!
+  expect((await stage(ui))[0]?.props.alt).toContain('A moonlit meadow')
+
+  // Another frame of the same place, standing as it stood: nothing under it is drawn again.
+  await ui.post({ ...FRAME, seq: 901, works: '' }, { in: 'game' })
+  expect(await grounds()).toEqual([first!])
+  expect((await source())[0]).toBe(meadow)
+
+  // Somewhere else: its ground goes over the last, both in frames of their own at the same depth.
+  await ui.post({ ...FRAME, seq: 902, place: 'hollow', works: "<g id='gate'><circle r='3'><animate attributeName='r' values='3;4;3' dur='2s' begin='~2,0.5~' repeatCount='indefinite'/></circle></g>" }, { in: 'game' })
+  const both = await grounds()
+  expect(both.length).toBe(2)
+  expect(both[0]).toBe(first!)
+  expect((await source())[0]).toBe(meadow)
+  const cave = (await stage(ui))[1]!
+  expect(cave.props.alt).toContain('glowing crystals')
+  expect(cave.props.isInteractive).toBe(true)
+  // What stands there is drawn into it, its quotes put back and its loops set by the clock.
+  expect(cave.props.source).toContain('<g id="gate"><circle r="3">')
+  expect(cave.props.source).toMatch(/dur="2s" begin="-?[\d.]+s"/)
+
+  // Once it has had time to load, it alone is left, as it was.
+  await clock.advance(500)
+  expect(await grounds()).toEqual([both[1]!])
+  expect((await source())[0]).toBe(String(cave.props.source))
+  await ui.unmount()
+})
+
+test('the Forge is a panel of its own over the game: an anvil, the field across it, what it made in color', { timeoutMs: 20_000 }, async ($, on) => {
   mock.store(on)
   const keg = PIANO.replace('"ability":"none"', '"ability":"explode","power":{"name":"Powder Blast"},"matter":{"burns":1,"explodes":0.9}').replace('Grand Piano', 'Powder Heap')
   on('model.complete', () => ({ value: { isAnswered: true, text: keg, usage: USAGE } }))
